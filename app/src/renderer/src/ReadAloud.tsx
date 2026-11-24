@@ -4,7 +4,8 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { type SpeechSegment, speechSegments } from '../../shared/speech'
 import type { MarkdownEditorHandle } from './editor/MarkdownEditor'
 import { readPref, writePref } from './prefs'
-import { loadVoices, pickVoice, speaker, speechSupported } from './speaker'
+import { loadVoices, pickVoice, speechSupported, voicesFor } from '@norn-apps/speech'
+import { speaker } from './speaker'
 
 const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2]
 
@@ -37,7 +38,7 @@ export function ReadAloud({ editor, onClose }: ReadAloudProps) {
   const [voiceUri, setVoiceUri] = useState(() => readPref('speechVoice'))
   const [rate, setRate] = useState(() => Number(readPref('speechRate')) || 1)
   const [finished, setFinished] = useState(false)
-  const voice = pickVoice(voices, voiceUri)
+  const voice = pickVoice(voices, { preferred: voiceUri })
 
   useEffect(() => {
     void loadVoices().then(setVoices)
@@ -49,15 +50,21 @@ export function ReadAloud({ editor, onClose }: ReadAloudProps) {
 
   // Start when opened; stop, and clear the highlight, when closed.
   useEffect(() => {
-    speaker.onSegment = (segment) => {
-      editor()?.markSpeechIn?.(segment?.row ?? null, segment ? { from: segment.start, to: segment.end } : null)
-      setFinished(segment === null)
-    }
+    speaker.setEvents({
+      onSegment: (segment) => {
+        editor()?.markSpeechIn?.(segment.row, { from: segment.start, to: segment.end })
+        setFinished(false)
+      },
+      onEnd: () => {
+        editor()?.markSpeechIn?.(null, null)
+        setFinished(true)
+      },
+    })
     const { segments, index } = gather(editor(), null)
     speaker.load(segments, index)
     speaker.play(index)
     return () => {
-      speaker.onSegment = null
+      speaker.setEvents({})
       speaker.stop()
       editor()?.markSpeechIn?.(null, null)
     }
@@ -66,7 +73,7 @@ export function ReadAloud({ editor, onClose }: ReadAloudProps) {
   // Playing again reads the text as it is now: from the sentence it stopped at, or, once
   // it has finished, from the cursor or the top of the screen again.
   const resume = () => {
-    const current = finished ? undefined : speaker.current()
+    const current = finished ? undefined : speaker.segment()
     const { segments, index } = gather(editor(), current ? { id: current.row, offset: current.start } : null)
     speaker.load(segments, index)
     setFinished(false)
@@ -76,16 +83,15 @@ export function ReadAloud({ editor, onClose }: ReadAloudProps) {
   const chooseRate = (next: number) => {
     setRate(next)
     writePref('speechRate', String(next))
-    speaker.configure({ rate: next }, true)
+    speaker.configure({ rate: next }, { restart: true })
   }
   const chooseVoice = (uri: string) => {
     setVoiceUri(uri)
     writePref('speechVoice', uri)
-    speaker.configure({ voice: voices.find((item) => item.voiceURI === uri) ?? null }, true)
+    speaker.configure({ voice: voices.find((item) => item.voiceURI === uri) ?? null }, { restart: true })
   }
 
-  const base = navigator.language.split('-')[0].toLowerCase()
-  const choices = voices.filter((item) => item.lang.toLowerCase().startsWith(base))
+  const choices = voicesFor(voices)
 
   return (
     <div className="read-aloud" role="region" aria-label="Read aloud">

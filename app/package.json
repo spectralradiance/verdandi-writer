@@ -25,6 +25,7 @@
     "@codemirror/view": "^6.43.13",
     "@lezer/common": "^1.5.3",
     "@lezer/highlight": "^1.2.4",
+    "@norn-apps/speech": "file:../../norns-kit/packages/speech",
     "@radix-ui/react-context-menu": "^2.3.8",
     "@radix-ui/react-dialog": "^1.2.0",
     "@radix-ui/react-dropdown-menu": "^2.1.25",
