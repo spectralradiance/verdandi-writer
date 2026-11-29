@@ -5,6 +5,7 @@ import { PROVIDERS } from '../../shared/ai'
 import type { SidecarStatus } from '../../shared/ipc'
 import { describeMetrics, measureText, type TextMetrics } from '../../shared/readability'
 import type { WordInContext } from './editor/MarkdownEditor'
+import { AiMarkdown } from './AiMarkdown'
 import { AiServerLine } from './AiServer'
 import type { AgentHost } from './agentTools'
 import { chatStore } from './chatStore'
@@ -341,7 +342,7 @@ export function AiPanel({ workspace, status, onOpenSettings }: AiPanelProps) {
                   ))}
                 </div>
               ) : (
-                run.text && <div className="ai-text">{run.text}</div>
+                run.text && <AiMarkdown text={run.text} />
               )}
 
               {run.task === 'synthesize' && run.status === 'done' && run.material && run.text.trim() && (
@@ -427,7 +428,7 @@ function AiChat({ workspace, profileId, top }: { workspace: AiWorkspace; profile
                   {turn.status === 'cancelled' && ' · stopped'}
                 </span>
                 {turn.parts.map((part, partIndex) => part.type === 'text'
-                  ? <div key={partIndex} className="ai-text">{part.text}</div>
+                  ? <AiMarkdown key={partIndex} text={part.text} />
                   : <div key={partIndex} className={`ai-chat-tool${part.isError ? ' status-error' : ''}`}>↳ {part.summary}</div>)}
                 {turn.status === 'running' && turn.provenance && turn.parts.at(-1)?.type !== 'text' && <span className="ai-chat-meta">{turn.notice ?? 'Working…'}</span>}
                 {turn.status === 'error' && turn.error && <p className="lexical-message status-error">{turn.error}</p>}
