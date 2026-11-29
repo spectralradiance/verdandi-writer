@@ -76,7 +76,7 @@ Features never call a vendor directly. They call `run(task, messages)`, and the 
 
 ```python
 class Provider(Protocol):
-    id: str                                   # "anthropic", "openai", "gemini", "openai_compat", "local_hf"
+    id: str                                   # "anthropic", "openai", "gemini", "openai_compat", "ollama", "local_hf"
     def models(self) -> list[ModelInfo]: ...  # id, context window, cost hints, capabilities
     def health(self) -> ProviderHealth: ...   # key present, reachable, CUDA ok, …
     def stream(self, req: GenerateRequest) -> Iterator[StreamEvent]: ...
@@ -86,7 +86,8 @@ class Provider(Protocol):
 - **One event shape:** every stream produces `text_delta`, `usage` (input and output tokens), `done` (stop reason) and `error`.
 - **One error set:** vendor errors map to `auth`, `rate_limit`, `context_too_long`, `unavailable` and `bad_request`. The router uses these to decide whether to fall back, so features never see vendor-specific errors.
 - **Adapters use the official SDKs**: `anthropic`, `openai` and `google-genai`, plus the `openai` SDK pointed at a custom `base_url` for `openai_compat`. The alternative is LiteLLM, which covers more vendors with one dependency but is a thick, fast-moving layer. The interface above keeps it possible to switch to LiteLLM later without touching features.
-- **`openai_compat`** is how privacy-focused hosted open models plug in: OpenRouter, Together, Fireworks, or any host with an OpenAI-style API. A local LM Studio or Ollama server could be added later the same way, with no new code.
+- **`openai_compat`** is how privacy-focused hosted open models plug in: OpenRouter, Together, Fireworks, or any host with an OpenAI-style API. LM Studio's local server works the same way, though it counts as a cloud provider for the mode filter.
+- **`ollama`** runs local models through Ollama's native API, on any GPU or the CPU. It sizes each request's context window to fit the prompt, since Ollama's default would silently cut a long document. The app manages Ollama's models from AI settings → Local models: what's downloaded (size, compression, context, abilities, memory use), downloading with progress, deleting and unloading. That part talks to Ollama from the main process, so it needs no Python.
 - **Model profiles** live in settings. A profile is a named `{provider, model, params}`, for example:
   ```json
   "profiles": {
@@ -628,7 +629,7 @@ Builds the format in §3c: one file per layer, with sections as headings. The ed
 
 **Decided:**
 - Electron plus a Python AI sidecar.
-- AI runs through a provider abstraction: a local model (transformers/bitsandbytes, as in the prototype), plus Claude, OpenAI, Gemini and any OpenAI-compatible host. The modes are Local, Cloud and Hybrid.
+- AI runs through a provider abstraction: local models through Ollama or transformers/bitsandbytes (as in the prototype), plus Claude, OpenAI, Gemini and any OpenAI-compatible host. The modes are Local, Cloud and Hybrid.
 - LM Studio / Bionic is deferred.
 - A workspace is a set of external folders edited in place, with no copying.
 - The code lives in this repo. The scope is the features listed here and nothing more.

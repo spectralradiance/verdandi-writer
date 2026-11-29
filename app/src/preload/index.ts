@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils } from 'electron'
 
 import type { AiEvent } from '../shared/ai'
-import { type DailyWords, type DictionaryDownload, IPC, type VerdandiApi, type SearchStatus, type MenuCommand, type SidecarStatus, type WorkspaceState } from '../shared/ipc'
+import { type DailyWords, type DictionaryDownload, IPC, type OllamaPullProgress, type VerdandiApi, type SearchStatus, type MenuCommand, type SidecarStatus, type WorkspaceState } from '../shared/ipc'
 
 const api: VerdandiApi = {
   preferences: {
@@ -111,6 +111,21 @@ const api: VerdandiApi = {
       }
     },
     unloadLocal: () => ipcRenderer.invoke(IPC.aiUnloadLocal),
+  },
+  ollama: {
+    status: () => ipcRenderer.invoke(IPC.ollamaStatus),
+    pull: (name) => ipcRenderer.invoke(IPC.ollamaPull, name),
+    cancelPull: (name) => ipcRenderer.invoke(IPC.ollamaCancelPull, name),
+    remove: (name) => ipcRenderer.invoke(IPC.ollamaRemove, name),
+    unload: (name) => ipcRenderer.invoke(IPC.ollamaUnload, name),
+    setUrl: (url) => ipcRenderer.invoke(IPC.ollamaSetUrl, url),
+    onPull: (listener) => {
+      const handler = (_event: IpcRendererEvent, progress: OllamaPullProgress): void => listener(progress)
+      ipcRenderer.on(IPC.ollamaPullProgress, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC.ollamaPullProgress, handler)
+      }
+    },
   },
   stats: {
     document: (folder) => ipcRenderer.invoke(IPC.statsDocument, folder),

@@ -14,6 +14,7 @@ from ..ai_types import Provider
 from .claude import ClaudeProvider
 from .gemini import GeminiProvider
 from .local_hf import LocalHFProvider
+from .ollama import OllamaProvider
 from .openai_chat import compat_provider, openai_provider
 
 
@@ -23,6 +24,7 @@ def build_providers(env: Mapping[str, str], torch_status: Callable[[], dict[str,
         openai_provider(env),
         GeminiProvider(env),
         compat_provider(env),
+        OllamaProvider(env),
         LocalHFProvider(torch_status),
     ]
     return {provider.id: provider for provider in providers}

@@ -5,12 +5,13 @@ import { randomUUID } from 'node:crypto'
 import { dirname, extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { type AiConfig, type AiMessage, type AiRunRequest, type AiSettingsState, normalizeAiConfig, SECRET_NAMES, type SecretName } from '../shared/ai'
+import { type AiConfig, type AiMessage, type AiRunRequest, type AiSettingsState, DEFAULT_OLLAMA_URL, normalizeAiConfig, SECRET_NAMES, type SecretName } from '../shared/ai'
 import { type DictionaryDownload, type DictionaryStatus, type ExportOptions, IPC, LOCAL_FILE_SCHEME, type LexiconEntry, type WorkspaceState, type WriteRequest } from '../shared/ipc'
 import { type FieldChange, type LayerChange, layerNamesOf } from '../shared/layers'
 import { pathFromLocalFileUrl } from '../shared/paths'
 import { MARGIN_INCHES, normalizePreferences } from '../shared/preferences'
 import { AiBridge } from './aiBridge'
+import { OllamaClient } from './ollama'
 import { Dictionary } from './dictionary'
 import { exportMarkdown, plainLinks, writeExport } from './exporter'
 import { BackupStore, PathGuard, writeTextDocument } from './fileService'
@@ -68,7 +69,13 @@ const secrets = new SecretStore(join(app.getPath('userData'), 'keys.json'), {
 const sidecar = new SidecarManager(resolveSidecarPaths(app.getAppPath(), process.env, process.platform), () => ({
   ...secrets.env(),
   ...(settings.get().compatBaseUrl ? { VERDANDI_COMPAT_BASE_URL: settings.get().compatBaseUrl } : {}),
+  VERDANDI_OLLAMA_URL: ollamaUrl(),
 }))
+const ollama = new OllamaClient(ollamaUrl, (progress) => mainWindow?.webContents.send(IPC.ollamaPullProgress, progress))
+
+function ollamaUrl(): string {
+  return settings.get().ollamaUrl || DEFAULT_OLLAMA_URL
+}
 const prompts = new PromptStore(join(app.getPath('userData'), 'prompts'))
 const snapshots = new SnapshotStore(join(app.getPath('userData'), 'snapshots'))
 const writingStats = new WritingStats(join(app.getPath('userData'), 'stats.json'))
@@ -117,6 +124,7 @@ function aiSettingsState(): AiSettingsState {
     config: settings.get().ai,
     keys: secrets.status(),
     compatBaseUrl: settings.get().compatBaseUrl,
+    ollamaUrl: ollamaUrl(),
     encryptionAvailable: safeStorage.isEncryptionAvailable(),
     promptsDir: prompts.location,
   }
@@ -492,6 +500,18 @@ function registerIpc(): void {
     const connection = sidecar.connection()
     if (!connection) return
     await fetch(`${connection.baseUrl}/ai/local/unload`, { method: 'POST', headers: { Authorization: `Bearer ${connection.token}` } })
+  })
+  ipcMain.handle(IPC.ollamaStatus, () => ollama.status())
+  ipcMain.handle(IPC.ollamaPull, (_event, name: unknown) => ollama.pull(text(name).trim()))
+  ipcMain.handle(IPC.ollamaCancelPull, (_event, name: unknown) => ollama.cancelPull(text(name)))
+  ipcMain.handle(IPC.ollamaRemove, (_event, name: unknown) => ollama.remove(text(name)))
+  ipcMain.handle(IPC.ollamaUnload, (_event, name: unknown) => ollama.unload(text(name)))
+  ipcMain.handle(IPC.ollamaSetUrl, async (_event, url: unknown) => {
+    const value = text(url).trim().replace(/\/+$/, '')
+    if (value && !/^https?:\/\//i.test(value)) throw new Error('The Ollama address must start with http:// or https://')
+    settings.update({ ollamaUrl: value === DEFAULT_OLLAMA_URL ? '' : value })
+    await sidecar.restart()
+    return aiSettingsState()
   })
 
   ipcMain.handle(IPC.filesRename, async (_event, file: unknown, name: unknown) => {

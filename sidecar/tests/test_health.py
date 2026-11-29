@@ -76,7 +76,7 @@ def test_health_reports_gpu_torch_and_providers() -> None:
     assert isinstance(body["in_virtualenv"], bool)
     assert body["gpu"]["devices"][0]["memory_free_mb"] == 6988
     assert body["torch"]["cuda_available"] is True
-    assert set(providers_by_id(body)) == {"anthropic", "openai", "gemini", "openai_compat", "local_hf"}
+    assert set(providers_by_id(body)) == {"anthropic", "openai", "gemini", "openai_compat", "ollama", "local_hf"}
 
 
 def test_lifespan_starts_torch_probe() -> None:

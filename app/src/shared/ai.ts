@@ -1,7 +1,7 @@
 // AI configuration and run contracts shared by the main process and renderer.
 
 export type AiMode = 'local' | 'cloud' | 'hybrid'
-export type AiProviderId = 'anthropic' | 'openai' | 'gemini' | 'openai_compat' | 'local_hf'
+export type AiProviderId = 'anthropic' | 'openai' | 'gemini' | 'openai_compat' | 'ollama' | 'local_hf'
 export type AiTask = 'analyze' | 'synthesize' | 'lexical' | 'structure' | 'chat' | 'agent'
 
 export interface AiProfile {
@@ -15,6 +15,10 @@ export interface AiProfile {
     effort?: string
     /** Local: '4bit' (default) or 'fp16'. */
     quant?: string
+    /** Ollama: a fixed context window in tokens; unset sizes it to each request. */
+    num_ctx?: number
+    /** Ollama: let a thinking model think before it answers (off by default). */
+    think?: boolean
   }
 }
 
@@ -39,6 +43,7 @@ export const PROVIDERS: { id: AiProviderId; label: string; kind: 'cloud' | 'loca
   { id: 'openai', label: 'OpenAI', kind: 'cloud', keyName: 'OPENAI_API_KEY' },
   { id: 'gemini', label: 'Google Gemini', kind: 'cloud', keyName: 'GEMINI_API_KEY' },
   { id: 'openai_compat', label: 'OpenAI-compatible host', kind: 'cloud', keyName: 'VERDANDI_COMPAT_API_KEY' },
+  { id: 'ollama', label: 'Ollama (local)', kind: 'local', keyName: null },
   { id: 'local_hf', label: 'Local model (GPU)', kind: 'local', keyName: null },
 ]
 
@@ -130,8 +135,36 @@ export interface AiSettingsState {
   config: AiConfig
   keys: AiKeyStatus[]
   compatBaseUrl: string
+  ollamaUrl: string
   encryptionAvailable: boolean
   promptsDir: string
+}
+
+export const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434'
+
+/**
+ * Adds a profile for an Ollama model and puts it in every task's routing: ahead of the
+ * transformers-based local model where a task has one, otherwise last. The agent task
+ * only gets it when the model can use tools. Returns the config unchanged if a profile
+ * for that model already exists.
+ */
+export function addOllamaProfile(config: AiConfig, model: string, canUseTools: boolean): AiConfig {
+  if (config.profiles.some((profile) => profile.provider === 'ollama' && profile.model === model)) return config
+  const taken = new Set(config.profiles.map((profile) => profile.id))
+  const base = `ollama-${model.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase()}`
+  let id = base
+  for (let n = 2; taken.has(id); n++) id = `${base}-${n}`
+  const transformers = new Set(config.profiles.filter((profile) => profile.provider === 'local_hf').map((profile) => profile.id))
+  const routing = Object.fromEntries(Object.entries(config.routing).map(([task, ids]) => {
+    if (task === 'agent' && !canUseTools) return [task, ids]
+    const at = ids.findIndex((existing) => transformers.has(existing))
+    return [task, at === -1 ? [...ids, id] : [...ids.slice(0, at), id, ...ids.slice(at)]]
+  })) as AiConfig['routing']
+  return {
+    ...config,
+    profiles: [...config.profiles, { id, label: `${model} (Ollama)`, provider: 'ollama', model, params: {} }],
+    routing,
+  }
 }
 
 /** Fills in missing pieces of a stored config (new tasks, removed profiles) from the defaults. */

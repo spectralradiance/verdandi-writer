@@ -1765,6 +1765,27 @@ button.primary {
   white-space: nowrap;
 }
 
+/* AI settings → Local models (Ollama) */
+.ollama-models td {
+  white-space: nowrap;
+}
+
+.ollama-models .settings-cell-actions button + button {
+  margin-left: 4px;
+}
+
+.ollama-pull {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+}
+
+.ollama-pull progress {
+  flex: 1;
+  max-width: 220px;
+}
+
 .test-button {
   display: inline-flex;
   gap: 6px;

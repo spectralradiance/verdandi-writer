@@ -47,7 +47,45 @@ export interface SidecarHealth {
   models_loaded: string[]
 }
 
-export type SidecarState = 'stopped' | 'starting' | 'online' | 'error' | 'installing'
+/** A model Ollama has on disk (app/src/main/ollama.ts). */
+export interface OllamaModel {
+  name: string
+  sizeBytes: number
+  modifiedAt: string
+  family: string | null
+  /** As Ollama states it, e.g. "8.2B". */
+  parameterSize: string | null
+  /** e.g. "Q4_K_M". */
+  quantization: string | null
+  format: string | null
+  /** The most the model can take, in tokens. */
+  contextLength: number | null
+  /** e.g. completion, tools, thinking, vision, embedding. */
+  capabilities: string[]
+  /** Set while the model is in memory. */
+  loaded: { vramBytes: number; sizeBytes: number; expiresAt: string | null } | null
+}
+
+export interface OllamaStatus {
+  url: string
+  reachable: boolean
+  version: string | null
+  error: string | null
+  models: OllamaModel[]
+  /** Downloads in progress, by model name. */
+  pulling: OllamaPullProgress[]
+}
+
+export interface OllamaPullProgress {
+  name: string
+  status: string
+  completed: number | null
+  total: number | null
+  state: 'running' | 'done' | 'error' | 'cancelled'
+  error?: string
+}
+
+export type SidecarState ='stopped' | 'starting' | 'online' | 'error' | 'installing'
 
 export interface SidecarStatus {
   state: SidecarState
@@ -392,6 +430,19 @@ export interface VerdandiApi {
     onEvent(listener: (runId: string, event: AiEvent) => void): () => void
     unloadLocal(): Promise<void>
   }
+  /** Models in Ollama, managed through its API from the main process. */
+  ollama: {
+    status(): Promise<OllamaStatus>
+    /** Starts downloading a model; progress arrives through onPull. */
+    pull(name: string): Promise<void>
+    cancelPull(name: string): Promise<void>
+    remove(name: string): Promise<void>
+    /** Frees the model's memory now; Ollama loads it again on next use. */
+    unload(name: string): Promise<void>
+    /** Where Ollama listens; the AI server restarts to pick it up. */
+    setUrl(url: string): Promise<AiSettingsState>
+    onPull(listener: (progress: OllamaPullProgress) => void): () => void
+  }
   stats: {
     document(file: string): Promise<DocumentStats>
     setGoal(file: string, words: number | null): Promise<DocumentStats>
@@ -476,6 +527,13 @@ export const IPC = {
   aiRender: 'ai:render',
   aiEvent: 'ai:event',
   aiUnloadLocal: 'ai:unload-local',
+  ollamaStatus: 'ollama:status',
+  ollamaPull: 'ollama:pull',
+  ollamaCancelPull: 'ollama:cancel-pull',
+  ollamaRemove: 'ollama:remove',
+  ollamaUnload: 'ollama:unload',
+  ollamaSetUrl: 'ollama:set-url',
+  ollamaPullProgress: 'ollama:pull-progress',
   statsDocument: 'stats:document',
   statsSetGoal: 'stats:set-goal',
   statsDaily: 'stats:daily',
