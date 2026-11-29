@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { addOllamaProfile, type AiConfig, type AiSettingsState } from '../../shared/ai'
 import { formatBytes, formatTokens } from '../../shared/format'
-import type { OllamaModel, OllamaPullProgress, OllamaStatus } from '../../shared/ipc'
+import type { GpuStatus, OllamaModel, OllamaPullProgress, OllamaStatus } from '../../shared/ipc'
+import { HuggingFaceSearch, SuggestedModels } from './ModelSearch'
 import { errorMessage } from './target'
 
 const REFRESH_MS = 10_000
@@ -13,10 +14,12 @@ interface OllamaModelsProps {
   state: AiSettingsState
   onState: (promise: Promise<AiSettingsState>) => void
   onSaveConfig: (config: AiConfig) => void
+  /** The graphics card, for whether a download fits it. */
+  gpu: GpuStatus | null
 }
 
 /** The AI settings' Local models tab: what Ollama has, downloading, deleting and using models. */
-export function OllamaModels({ state, onState, onSaveConfig }: OllamaModelsProps) {
+export function OllamaModels({ state, onState, onSaveConfig, gpu }: OllamaModelsProps) {
   const [status, setStatus] = useState<OllamaStatus | null>(null)
   const [pulls, setPulls] = useState<Record<string, OllamaPullProgress>>({})
   const [name, setName] = useState('')
@@ -46,10 +49,8 @@ export function OllamaModels({ state, onState, onSaveConfig }: OllamaModelsProps
     action().then(refresh, (reason: unknown) => setMessage(errorMessage(reason)))
   }
 
-  const download = () => {
-    const model = name.trim()
+  const download = (model: string) => {
     if (!model) return
-    setName('')
     act(() => window.verdandi.ollama.pull(model))
   }
 
@@ -64,6 +65,10 @@ export function OllamaModels({ state, onState, onSaveConfig }: OllamaModelsProps
   const models = status?.models ?? []
   const totalBytes = models.reduce((sum, model) => sum + model.sizeBytes, 0)
   const activePulls = Object.values(pulls)
+  const have = new Map<string, 'downloaded' | 'downloading'>([
+    ...activePulls.filter((pull) => pull.state === 'running').map((pull) => [pull.name.toLowerCase(), 'downloading'] as const),
+    ...models.map((model) => [model.name.toLowerCase(), 'downloaded'] as const),
+  ])
 
   return (
     <div className="settings-section ollama">
@@ -136,16 +141,6 @@ export function OllamaModels({ state, onState, onSaveConfig }: OllamaModelsProps
             </table>
           )}
 
-          <h3 className="settings-subhead">Download</h3>
-          <form className="settings-row" onSubmit={(event) => { event.preventDefault(); download() }}>
-            <input value={name} placeholder="Model name, e.g. qwen3:8b" aria-label="Model to download" onChange={(event) => setName(event.target.value)} />
-            <button type="submit" disabled={!name.trim()}>Download</button>
-            <a href="https://ollama.com/library" target="_blank" rel="noreferrer noopener">Browse models</a>
-          </form>
-          <p className="lexical-hint">
-            The tag picks the size and compression: <code>qwen3:8b</code> is the default 4-bit build, about 5 GB. A model needs
-            roughly its size in graphics memory to run fast; bigger ones spill onto the processor and slow down.
-          </p>
           {activePulls.map((pull) => (
             <div key={pull.name} className="ollama-pull">
               <span>{pull.name}</span>
@@ -165,6 +160,22 @@ export function OllamaModels({ state, onState, onSaveConfig }: OllamaModelsProps
               )}
             </div>
           ))}
+          <h3 className="settings-subhead">Download</h3>
+          <p className="lexical-hint">
+            A model needs roughly its size in graphics memory to run fast; bigger ones spill onto the processor and slow down.
+            {gpu?.devices[0] ? ` Your card has ${formatBytes(gpu.devices[0].memory_total_mb * 1024 ** 2)}.` : ''} Fewer bits make a
+            smaller download that runs faster, at some cost in quality; 4-bit (Q4_K_M) is the usual balance.
+          </p>
+          <h4 className="settings-minorhead">Suggested</h4>
+          <SuggestedModels gpu={gpu} have={have} onDownload={download} />
+          <h4 className="settings-minorhead">From Hugging Face</h4>
+          <HuggingFaceSearch gpu={gpu} have={have} onDownload={download} />
+          <h4 className="settings-minorhead">By name</h4>
+          <form className="settings-row" onSubmit={(event) => { event.preventDefault(); download(name.trim()); setName('') }}>
+            <input value={name} placeholder="Model name, e.g. qwen3:8b" aria-label="Model to download" onChange={(event) => setName(event.target.value)} />
+            <button type="submit" disabled={!name.trim()}>Download</button>
+            <a href="https://ollama.com/library" target="_blank" rel="noreferrer noopener">Ollama’s library</a>
+          </form>
         </>
       )}
     </div>

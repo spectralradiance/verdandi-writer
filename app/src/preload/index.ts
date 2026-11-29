@@ -117,6 +117,8 @@ const api: VerdandiApi = {
     remove: (name) => ipcRenderer.invoke(IPC.ollamaRemove, name),
     unload: (name) => ipcRenderer.invoke(IPC.ollamaUnload, name),
     setUrl: (url) => ipcRenderer.invoke(IPC.ollamaSetUrl, url),
+    searchHf: (query) => ipcRenderer.invoke(IPC.ollamaSearchHf, query),
+    hfVariants: (repo) => ipcRenderer.invoke(IPC.ollamaHfVariants, repo),
     onPull: (listener) => {
       const handler = (_event: IpcRendererEvent, progress: OllamaPullProgress): void => listener(progress)
       ipcRenderer.on(IPC.ollamaPullProgress, handler)

@@ -11,6 +11,7 @@ import { type FieldChange, type LayerChange, layerNamesOf } from '../shared/laye
 import { pathFromLocalFileUrl } from '../shared/paths'
 import { MARGIN_INCHES, normalizePreferences } from '../shared/preferences'
 import { AiBridge } from './aiBridge'
+import { HuggingFaceClient } from './huggingFace'
 import { OllamaClient } from './ollama'
 import { Dictionary } from './dictionary'
 import { exportMarkdown, plainLinks, writeExport } from './exporter'
@@ -71,6 +72,7 @@ const sidecar = new SidecarManager(resolveSidecarPaths(app.getAppPath(), process
   ...(settings.get().compatBaseUrl ? { VERDANDI_COMPAT_BASE_URL: settings.get().compatBaseUrl } : {}),
   VERDANDI_OLLAMA_URL: ollamaUrl(),
 }))
+const huggingFace = new HuggingFaceClient()
 const ollama = new OllamaClient(ollamaUrl, (progress) => mainWindow?.webContents.send(IPC.ollamaPullProgress, progress))
 
 function ollamaUrl(): string {
@@ -496,6 +498,8 @@ function registerIpc(): void {
     return renderTemplate(await prompts.template(task as AiRunRequest['task']), variables as Record<string, string>)
   })
   ipcMain.handle(IPC.ollamaStatus, () => ollama.status())
+  ipcMain.handle(IPC.ollamaSearchHf, (_event, query: unknown) => huggingFace.search(text(query)))
+  ipcMain.handle(IPC.ollamaHfVariants, (_event, repo: unknown) => huggingFace.variants(text(repo)))
   ipcMain.handle(IPC.ollamaPull, (_event, name: unknown) => ollama.pull(text(name).trim()))
   ipcMain.handle(IPC.ollamaCancelPull, (_event, name: unknown) => ollama.cancelPull(text(name)))
   ipcMain.handle(IPC.ollamaRemove, (_event, name: unknown) => ollama.remove(text(name)))

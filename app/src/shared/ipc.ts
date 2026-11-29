@@ -210,6 +210,7 @@ export interface LexiconEntry {
   note: string
 }
 
+import type { HfModel, HfVariant } from './localModels'
 import type { FieldChange, Layer, LayerChange } from './layers'
 import type { StyleMetrics, StylePoint } from './analysis'
 import type { SavedView } from './views'
@@ -428,6 +429,10 @@ export interface VerdandiApi {
     /** Where Ollama listens; the AI server restarts to pick it up. */
     setUrl(url: string): Promise<AiSettingsState>
     onPull(listener: (progress: OllamaPullProgress) => void): () => void
+    /** GGUF models on Hugging Face matching the words, most downloaded first. */
+    searchHf(query: string): Promise<HfModel[]>
+    /** A Hugging Face repository's compression levels and sizes. */
+    hfVariants(repo: string): Promise<HfVariant[]>
   }
   stats: {
     document(file: string): Promise<DocumentStats>
@@ -518,6 +523,8 @@ export const IPC = {
   ollamaUnload: 'ollama:unload',
   ollamaSetUrl: 'ollama:set-url',
   ollamaPullProgress: 'ollama:pull-progress',
+  ollamaSearchHf: 'ollama:search-hf',
+  ollamaHfVariants: 'ollama:hf-variants',
   statsDocument: 'stats:document',
   statsSetGoal: 'stats:set-goal',
   statsDaily: 'stats:daily',

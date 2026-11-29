@@ -137,7 +137,13 @@ Set up providers under **⚙ AI settings**:
 
 [Ollama](https://ollama.com/download) runs open models on this computer, on an NVIDIA, AMD or Apple GPU or on the processor, so nothing leaves the computer and nothing is paid per use. Install and start it; Verdandi finds it at `http://127.0.0.1:11434` (change the address under **⚙ AI settings → Local models**).
 
-**Local models** lists the models Ollama has downloaded, with size on disk, parameter count, compression (e.g. `Q4_K_M`), the longest context each takes, what it can do (tools, thinking, vision), and whether it's in memory and where. From there you can download a model by name (browse [ollama.com/library](https://ollama.com/library)) and watch its progress, delete one, free its memory, or **Use** it: that adds a model profile and puts it in every task's routing, first for Analyze and Word choice and last for the other tasks (and in Agent only if it can use tools). In **Local** mode only local models run.
+**Local models** lists the models Ollama has downloaded, with size on disk, parameter count, compression (e.g. `Q4_K_M`), the longest context each takes, what it can do (tools, thinking, vision), and whether it's in memory and where. From there you can download a model and watch its progress, delete one, free its memory, or **Use** it: that adds a model profile and puts it in every task's routing, first for Analyze and Word choice and last for the other tasks (and in Agent only if it can use tools). In **Local** mode only local models run.
+
+To find a model, **Download** offers three ways, each marking whether the download fits your graphics card (with room for the context), is tight, or is too big and will run partly on the processor:
+
+- **Suggested**: a short list from Ollama's library, small to large.
+- **From Hugging Face**: search GGUF models on [huggingface.co](https://huggingface.co/models?library=gguf), most downloaded first; open one to see each compression level with its size, and download it through Ollama (as `hf.co/owner/repo:Q4_K_M`). Builds split into several files, and repositories that need a Hugging Face sign-in, are shown but can't be downloaded this way.
+- **By name**: any name Ollama accepts.
 
 Each request gets a context window sized to it (at least 8K tokens, at most what the model takes), so a long document isn't silently cut. A thinking model (Qwen 3, DeepSeek R1…) answers without thinking unless its profile turns **thinking** on under **Models**.
 

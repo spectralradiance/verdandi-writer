@@ -1602,6 +1602,8 @@ button.primary {
   inset: 0;
   z-index: 20;
   display: grid;
+  /* One cell the size of the screen: without it the row grows with a tall dialog's content and pushes the dialog off screen. */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   padding: 24px;
   background: rgb(0 0 0 / 0.45);
@@ -1769,6 +1771,12 @@ button.primary {
   white-space: nowrap;
 }
 
+/* Hugging Face names (hf.co/owner/repo:quant) are long; let them wrap instead of widening the tab. */
+.ollama-models td:first-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .ollama-models .settings-cell-actions button + button {
   margin-left: 4px;
 }
@@ -1783,6 +1791,77 @@ button.primary {
 .ollama-pull progress {
   flex: 1;
   max-width: 220px;
+}
+
+.settings-minorhead {
+  margin: 12px 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.model-list td {
+  vertical-align: middle;
+}
+
+.model-list td:first-child {
+  white-space: nowrap;
+}
+
+.fit-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid currentcolor;
+  border-radius: 8px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.fit-fits {
+  color: var(--ok);
+}
+
+.fit-tight {
+  color: var(--warn);
+}
+
+.fit-too-big {
+  color: var(--bad);
+}
+
+.fit-no-gpu {
+  color: var(--muted);
+}
+
+.hf-results {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hf-results > li {
+  padding: 4px 0;
+  border-top: 1px solid var(--border);
+}
+
+.hf-results .model-list {
+  margin: 4px 0 4px 18px;
+  width: calc(100% - 18px);
+}
+
+.hf-result-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.hf-result-head .link-button {
+  font-weight: 600;
+}
+
+.hf-result-head a {
+  margin-left: auto;
+  font-size: 12px;
 }
 
 .test-button {

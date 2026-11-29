@@ -60,7 +60,7 @@ export function AiSettings({ status, onClose }: AiSettingsProps) {
         {tab === 'server' && <AiServerSettings status={status} />}
         {!state && tab !== 'server' && <p className="lexical-message">Loading…</p>}
         {state && tab === 'keys' && <KeysTab state={state} onChange={guard} />}
-        {state && tab === 'local' && <OllamaModels state={state} onState={guard} onSaveConfig={saveConfig} />}
+        {state && tab === 'local' && <OllamaModels state={state} onState={guard} onSaveConfig={saveConfig} gpu={status?.health?.gpu ?? null} />}
         {state && tab === 'profiles' && <ProfilesTab config={state.config} providers={providers} onSave={saveConfig} />}
         {state && tab === 'routing' && <RoutingTab config={state.config} onSave={saveConfig} />}
         {state && tab === 'prompts' && (
