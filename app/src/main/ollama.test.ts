@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { addOllamaProfile, DEFAULT_AI_CONFIG } from '../shared/ai'
+import { addOllamaProfile, DEFAULT_AI_CONFIG, normalizeAiConfig } from '../shared/ai'
 import type { OllamaPullProgress } from '../shared/ipc'
 import { contextLength, OllamaClient, validModelName } from './ollama'
 
@@ -90,13 +90,25 @@ describe('OllamaClient', () => {
 })
 
 describe('addOllamaProfile', () => {
-  it('adds a profile ahead of the transformers model, and to the agent only with tools', () => {
+  it('adds a profile first for analysis and word choice, last elsewhere, and to the agent only with tools', () => {
     const config = addOllamaProfile(DEFAULT_AI_CONFIG, 'qwen3:8b', false)
     expect(config.profiles.at(-1)).toEqual({ id: 'ollama-qwen3-8b', label: 'qwen3:8b (Ollama)', provider: 'ollama', model: 'qwen3:8b', params: {} })
-    expect(config.routing.analyze.slice(0, 2)).toEqual(['ollama-qwen3-8b', 'local-qwen'])
-    expect(config.routing.chat.slice(-2)).toEqual(['ollama-qwen3-8b', 'local-qwen'])
+    expect(config.routing.analyze[0]).toBe('ollama-qwen3-8b')
+    expect(config.routing.lexical[0]).toBe('ollama-qwen3-8b')
+    expect(config.routing.chat.at(-1)).toBe('ollama-qwen3-8b')
     expect(config.routing.agent).not.toContain('ollama-qwen3-8b')
     expect(addOllamaProfile(DEFAULT_AI_CONFIG, 'qwen3:8b', true).routing.agent.at(-1)).toBe('ollama-qwen3-8b')
+  })
+
+  it('drops a stored transformers profile and its routing', () => {
+    const stored = {
+      mode: 'local',
+      profiles: [...DEFAULT_AI_CONFIG.profiles, { id: 'local-qwen', label: 'Qwen', provider: 'local_hf', model: 'Qwen/Qwen2.5-7B-Instruct', params: { quant: '4bit' } }],
+      routing: { ...DEFAULT_AI_CONFIG.routing, analyze: ['local-qwen', 'claude'] },
+    }
+    const config = normalizeAiConfig(stored)
+    expect(config.profiles.some((profile) => profile.id === 'local-qwen')).toBe(false)
+    expect(config.routing.analyze).toEqual(['claude'])
   })
 
   it('does nothing for a model that already has a profile', () => {

@@ -16,15 +16,6 @@ export interface GpuStatus {
   error: string | null
 }
 
-export interface TorchStatus {
-  state: 'pending' | 'ready'
-  installed: boolean | null
-  version: string | null
-  cuda_available: boolean
-  cuda_version: string | null
-  error: string | null
-}
-
 export interface ProviderStatus {
   id: string
   label: string
@@ -42,9 +33,7 @@ export interface SidecarHealth {
   pid: number
   uptime_s: number
   gpu: GpuStatus
-  torch: TorchStatus
   providers: ProviderStatus[]
-  models_loaded: string[]
 }
 
 /** A model Ollama has on disk (app/src/main/ollama.ts). */
@@ -85,7 +74,7 @@ export interface OllamaPullProgress {
   error?: string
 }
 
-export type SidecarState ='stopped' | 'starting' | 'online' | 'error' | 'installing'
+export type SidecarState = 'stopped' | 'starting' | 'online' | 'error'
 
 export interface SidecarStatus {
   state: SidecarState
@@ -337,8 +326,6 @@ export interface VerdandiApi {
     getLogs(): Promise<string[]>
     restart(): Promise<void>
     stop(): Promise<void>
-    /** Installs PyTorch from a CUDA wheel index (see shared/torch.ts), restarting the server around it. */
-    installTorch(index: string): Promise<void>
     onStatus(listener: (status: SidecarStatus) => void): () => void
   }
   workspace: {
@@ -428,7 +415,6 @@ export interface VerdandiApi {
     /** Fills a task's prompt template, so a conversation can resend exactly what was sent. */
     render(task: AiRunRequest['task'], variables: Record<string, string>): Promise<{ system: string; messages: AiMessage[] }>
     onEvent(listener: (runId: string, event: AiEvent) => void): () => void
-    unloadLocal(): Promise<void>
   }
   /** Models in Ollama, managed through its API from the main process. */
   ollama: {
@@ -480,7 +466,6 @@ export const IPC = {
   sidecarLogs: 'sidecar:logs',
   sidecarRestart: 'sidecar:restart',
   sidecarStop: 'sidecar:stop',
-  sidecarInstallTorch: 'sidecar:install-torch',
   sidecarStatusChanged: 'sidecar:status-changed',
   workspaceGet: 'workspace:get',
   workspaceAddRoot: 'workspace:add-root',
@@ -526,7 +511,6 @@ export const IPC = {
   aiCancel: 'ai:cancel',
   aiRender: 'ai:render',
   aiEvent: 'ai:event',
-  aiUnloadLocal: 'ai:unload-local',
   ollamaStatus: 'ollama:status',
   ollamaPull: 'ollama:pull',
   ollamaCancelPull: 'ollama:cancel-pull',

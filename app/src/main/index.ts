@@ -307,7 +307,6 @@ function registerIpc(): void {
   ipcMain.handle(IPC.sidecarLogs, () => sidecar.getLogs())
   ipcMain.handle(IPC.sidecarRestart, () => sidecar.restart())
   ipcMain.handle(IPC.sidecarStop, () => sidecar.stop())
-  ipcMain.handle(IPC.sidecarInstallTorch, (_event, index: unknown) => sidecar.installTorch(text(index)))
 
   ipcMain.handle(IPC.workspaceGet, async () => {
     await launchReady
@@ -495,11 +494,6 @@ function registerIpc(): void {
       throw new TypeError('Expected a task and its variables.')
     }
     return renderTemplate(await prompts.template(task as AiRunRequest['task']), variables as Record<string, string>)
-  })
-  ipcMain.handle(IPC.aiUnloadLocal, async () => {
-    const connection = sidecar.connection()
-    if (!connection) return
-    await fetch(`${connection.baseUrl}/ai/local/unload`, { method: 'POST', headers: { Authorization: `Bearer ${connection.token}` } })
   })
   ipcMain.handle(IPC.ollamaStatus, () => ollama.status())
   ipcMain.handle(IPC.ollamaPull, (_event, name: unknown) => ollama.pull(text(name).trim()))

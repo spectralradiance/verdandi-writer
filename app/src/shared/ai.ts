@@ -1,7 +1,7 @@
 // AI configuration and run contracts shared by the main process and renderer.
 
 export type AiMode = 'local' | 'cloud' | 'hybrid'
-export type AiProviderId = 'anthropic' | 'openai' | 'gemini' | 'openai_compat' | 'ollama' | 'local_hf'
+export type AiProviderId = 'anthropic' | 'openai' | 'gemini' | 'openai_compat' | 'ollama'
 export type AiTask = 'analyze' | 'synthesize' | 'lexical' | 'structure' | 'chat' | 'agent'
 
 export interface AiProfile {
@@ -13,8 +13,6 @@ export interface AiProfile {
   params: {
     /** Claude: low | medium | high | xhigh | max. */
     effort?: string
-    /** Local: '4bit' (default) or 'fp16'. */
-    quant?: string
     /** Ollama: a fixed context window in tokens; unset sizes it to each request. */
     num_ctx?: number
     /** Ollama: let a thinking model think before it answers (off by default). */
@@ -44,7 +42,6 @@ export const PROVIDERS: { id: AiProviderId; label: string; kind: 'cloud' | 'loca
   { id: 'gemini', label: 'Google Gemini', kind: 'cloud', keyName: 'GEMINI_API_KEY' },
   { id: 'openai_compat', label: 'OpenAI-compatible host', kind: 'cloud', keyName: 'VERDANDI_COMPAT_API_KEY' },
   { id: 'ollama', label: 'Ollama (local)', kind: 'local', keyName: null },
-  { id: 'local_hf', label: 'Local model (GPU)', kind: 'local', keyName: null },
 ]
 
 /** Secrets the app stores (encrypted) and passes to the sidecar as environment variables. */
@@ -55,19 +52,18 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
   mode: 'hybrid',
   profiles: [
     { id: 'claude', label: 'Claude Opus 5', provider: 'anthropic', model: 'claude-opus-5', params: {} },
-    { id: 'local-qwen', label: 'Qwen 2.5 7B (local)', provider: 'local_hf', model: 'Qwen/Qwen2.5-7B-Instruct', params: { quant: '4bit' } },
     { id: 'openai', label: 'OpenAI', provider: 'openai', model: '', params: {} },
     { id: 'gemini', label: 'Gemini', provider: 'gemini', model: '', params: {} },
     { id: 'open-host', label: 'Open model host', provider: 'openai_compat', model: '', params: {} },
   ],
   routing: {
-    synthesize: ['claude', 'gemini', 'openai', 'open-host', 'local-qwen'],
-    analyze: ['local-qwen', 'claude', 'gemini', 'openai', 'open-host'],
-    lexical: ['local-qwen', 'claude', 'gemini', 'openai', 'open-host'],
-    structure: ['claude', 'gemini', 'openai', 'open-host', 'local-qwen'],
-    chat: ['claude', 'gemini', 'openai', 'open-host', 'local-qwen'],
+    synthesize: ['claude', 'gemini', 'openai', 'open-host'],
+    analyze: ['claude', 'gemini', 'openai', 'open-host'],
+    lexical: ['claude', 'gemini', 'openai', 'open-host'],
+    structure: ['claude', 'gemini', 'openai', 'open-host'],
+    chat: ['claude', 'gemini', 'openai', 'open-host'],
     agent: ['claude', 'openai', 'open-host'],
-    default: ['claude', 'local-qwen'],
+    default: ['claude'],
   },
 }
 
@@ -142,11 +138,13 @@ export interface AiSettingsState {
 
 export const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434'
 
+// Quick tasks a local model handles well go to it first; the rest keep their order and fall back to it.
+const LOCAL_FIRST: readonly string[] = ['analyze', 'lexical']
+
 /**
- * Adds a profile for an Ollama model and puts it in every task's routing: ahead of the
- * transformers-based local model where a task has one, otherwise last. The agent task
- * only gets it when the model can use tools. Returns the config unchanged if a profile
- * for that model already exists.
+ * Adds a profile for an Ollama model and puts it in every task's routing: first for
+ * analysis and word choice, last elsewhere. The agent task only gets it when the model
+ * can use tools. Returns the config unchanged if a profile for that model already exists.
  */
 export function addOllamaProfile(config: AiConfig, model: string, canUseTools: boolean): AiConfig {
   if (config.profiles.some((profile) => profile.provider === 'ollama' && profile.model === model)) return config
@@ -154,11 +152,9 @@ export function addOllamaProfile(config: AiConfig, model: string, canUseTools: b
   const base = `ollama-${model.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase()}`
   let id = base
   for (let n = 2; taken.has(id); n++) id = `${base}-${n}`
-  const transformers = new Set(config.profiles.filter((profile) => profile.provider === 'local_hf').map((profile) => profile.id))
   const routing = Object.fromEntries(Object.entries(config.routing).map(([task, ids]) => {
     if (task === 'agent' && !canUseTools) return [task, ids]
-    const at = ids.findIndex((existing) => transformers.has(existing))
-    return [task, at === -1 ? [...ids, id] : [...ids.slice(0, at), id, ...ids.slice(at)]]
+    return [task, LOCAL_FIRST.includes(task) ? [id, ...ids] : [...ids, id]]
   })) as AiConfig['routing']
   return {
     ...config,

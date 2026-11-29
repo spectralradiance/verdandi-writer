@@ -21,7 +21,7 @@ It is one of the three Norn apps (see *The Norn Apps: Feature Boundaries*, Nov 1
 |---|---|---|
 | **Prototype `frontend/`** (React 19, TS, Vite, CodeMirror 6) | `editor/liveMarkdown.ts` (live render built on regexes, one line at a time), `MarkdownEditor.tsx`, `dictionaryHover.ts`, `DictionaryInspector.tsx`, `WorkspaceEditor.tsx` (file tree, Ctrl+S, atomic saves) | Starting point for the editor. We rebuild the live renderer on the Lezer syntax tree (see Phase 1). Hover and inspector patterns carry over. |
 | **Prototype `frontend/src/lib/dictionary`** + `scripts/setup-wiktionary.ts` | Kaikki Wiktionary to SQLite with FTS5. Its `data/wiktionary.db` (~900 MB) is **already built** and stores senses, examples, IPA, **etymology, synonyms, antonyms, derived and related terms** | Copy the module as is. It covers the offline dictionary, etymology and most of the thesaurus with no network calls. |
-| **Prototype `code/write_book.py`** + **`api/jobs.py`** | 4-bit Qwen loading with transformers and bitsandbytes, CUDA guardrails, a serialized GPU job queue with cancellation and SSE | The **local model provider** and job queue in the sidecar. |
+| **Prototype `code/write_book.py`** + **`api/jobs.py`** | 4-bit Qwen loading with transformers and bitsandbytes, CUDA guardrails, a serialized GPU job queue with cancellation and SSE | The first **local model provider** and job queue in the sidecar. Replaced by Ollama in Phase 5 (see *Decided*). |
 | **aisling** (Electron, Vue 2) | Personal lexicon model `{word, definition, tags, synonyms}`, prefix search (`tag:`, `synonym:`), and a list of external lookup URLs (etymonline, rhymezone, M-W…) | Data model and UX ideas for the Lexicon, plus an importer for `Vocabulary/*.json`. The code is too old to reuse directly (Electron 1.7, Vue 2). |
 | **oisin-old/pipeline** (Python) | Chunking, local embeddings (bge-small), taxonomy from folder structure, Claude synthesis prompts | Prompt and design reference for synthesis. Embeddings are used for related-notes search later. |
 | **Existing notes trees** (e.g. the prototype's `data/input/outlines_notes/`) | Already laid out as "folder = document, numbered file = section" (`1 universal narrative/1 the first era`), and many files are extensionless or `.txt` | Added to the workspace **as they are** and edited in place (§3). They are the main test material. |
@@ -46,7 +46,7 @@ Electron main process (Node)
 Python AI sidecar (FastAPI + uvicorn, own venv)
  ├─ Router              — picks a model profile for each task, with fallback (§2a)
  ├─ Provider layer      — one interface; the rest of the app never imports a vendor SDK
- │   ├─ local_hf        — transformers + bitsandbytes on CUDA (4-bit Qwen), the prototype's approach
+ │   ├─ ollama          — local models served by Ollama (any GPU or the CPU)
  │   ├─ anthropic       — Claude
  │   ├─ openai          — ChatGPT / OpenAI models
  │   ├─ gemini          — Google Gemini (google-genai SDK)
@@ -61,7 +61,7 @@ Python AI sidecar (FastAPI + uvicorn, own venv)
 - The app edits folders on disk in place, so it needs real filesystem access and file watching. Electron provides both.
 - `better-sqlite3` and the existing dictionary code run in Node without changes.
 - The prototype's React and CodeMirror code moves straight into the renderer.
-- CUDA, quantization and embeddings belong in Python, where the prototype already has working code.
+- Embeddings belong in Python, where the prototype already has working code. Running local models is left to Ollama, which handles downloads, quantization and every kind of GPU.
 - The editor never depends on the sidecar. Editing, dictionary and lexicon work even when Python isn't running, and only the AI panel shows "offline".
 - All AI calls go through the sidecar, whichever provider serves them. That puts prompts, routing and history logging in one place, and the renderer uses a single streaming interface.
 
@@ -76,9 +76,9 @@ Features never call a vendor directly. They call `run(task, messages)`, and the 
 
 ```python
 class Provider(Protocol):
-    id: str                                   # "anthropic", "openai", "gemini", "openai_compat", "ollama", "local_hf"
+    id: str                                   # "anthropic", "openai", "gemini", "openai_compat", "ollama"
     def models(self) -> list[ModelInfo]: ...  # id, context window, cost hints, capabilities
-    def health(self) -> ProviderHealth: ...   # key present, reachable, CUDA ok, …
+    def health(self) -> ProviderHealth: ...   # key present, reachable, …
     def stream(self, req: GenerateRequest) -> Iterator[StreamEvent]: ...
 ```
 
@@ -95,7 +95,7 @@ class Provider(Protocol):
     "gpt-alt":       { "provider": "openai",    "model": "<model id>" },
     "gemini-alt":    { "provider": "gemini",    "model": "<model id>" },
     "open-private":  { "provider": "openai_compat", "base_url": "https://…", "model": "<open model>" },
-    "qwen-local":    { "provider": "local_hf",  "model": "Qwen/Qwen2.5-7B-Instruct", "quant": "4bit" }
+    "qwen-local":    { "provider": "ollama",    "model": "qwen3:8b" }
   },
   "routing": {
     "synthesize": ["claude-main", "gemini-alt", "qwen-local"],
@@ -103,7 +103,7 @@ class Provider(Protocol):
     "lexical":    ["qwen-local", "claude-main"]
   }
   ```
-- **Modes:** *Local* only allows `local_hf` profiles. *Cloud* only allows remote profiles. *Hybrid* (the default) follows the routing table. The AI panel can override the profile for a single request, and it shows when a fallback was used.
+- **Modes:** *Local* only allows local (`ollama`) profiles. *Cloud* only allows remote profiles. *Hybrid* (the default) follows the routing table. The AI panel can override the profile for a single request, and it shows when a fallback was used.
 - **Keys:** each provider's API key is stored in the OS keychain (safeStorage) and passed to the sidecar as an environment variable at launch. Keys are never written to settings files.
 - **Provenance:** every run records the profile, provider, model, token usage and a hash of the input.
 - **Contract tests:** one shared test suite runs against every adapter, using recorded fixtures offline, plus an optional live smoke test when a key is set.
@@ -383,11 +383,11 @@ verdandi-writer/
       main.py           # routes: /health, /providers, /ai/run (SSE), /jobs, /embed
       router.py         # task → profile → provider, mode filtering, fallback
       types.py          # GenerateRequest, StreamEvent, ProviderError kinds
-      providers/        # base.py, local_hf.py, anthropic.py, openai.py, gemini.py, openai_compat.py
+      providers/        # claude.py, openai_chat.py (OpenAI and compatible hosts), gemini.py, ollama.py
       jobs.py           # GPU queue (from the prototype)
     tests/
     requirements.txt
-  scripts/              # dev.ps1 (launch both), setup-sidecar.ps1 (venv + CUDA torch)
+  scripts/              # dev.ps1 (launch both), setup-sidecar.ps1 (venv)
   PLAN.md
 ```
 
@@ -492,7 +492,7 @@ Each handoff is a one-way send by file, deep link or URL, never shared in-app st
 Desktop stays the full app; web and mobile are a lighter editor over the same files.
 - **Shared editor package:** pull the React editor (CodeMirror extensions, document model, views, the Words panel UI) out of `app/src/renderer` into a package with no Electron imports. Desktop adds direct file access and the AI sidecar; web and mobile get the editor alone.
 - **Git sync:** documents are already plain Markdown files, so a workspace root that is a Git repo (for example a private GitHub repo) syncs between devices. Desktop runs ordinary Git; web and mobile use isomorphic-git against the same remote. Commits double as the git-backed history from Phase 5. App-owned data in `<appData>` (metadata, AI history, snapshots) doesn't sync unless the root uses the "store metadata in folder" option.
-- **Desktop:** extend from Windows to macOS and Linux. Replace Windows-only pieces: DPAPI wording for keys (safeStorage works on all three), `.ps1` scripts, and the CUDA-only local model (add Apple Silicon or CPU fallback, or leave local AI Windows/Linux-only).
+- **Desktop:** extend from Windows to macOS and Linux. Replace Windows-only pieces: DPAPI wording for keys (safeStorage works on all three), and `.ps1` scripts. Local AI already works everywhere Ollama does.
 - **Web:** the editor over Git sync, with cloud AI only.
 - **Mobile (Capacitor):** reading and editing, search, the dictionary and Git sync, with cloud AI or your desktop's model. Keyboard shortcuts work with a plugged-in keyboard.
 - **Dictionary on mobile and web:** the built `wiktionary.db` is about 1 GB, too big to bundle. Ship a common-words subset or look words up from a hosted copy.
@@ -629,8 +629,9 @@ Builds the format in §3c: one file per layer, with sections as headings. The ed
 
 **Decided:**
 - Electron plus a Python AI sidecar.
-- AI runs through a provider abstraction: local models through Ollama or transformers/bitsandbytes (as in the prototype), plus Claude, OpenAI, Gemini and any OpenAI-compatible host. The modes are Local, Cloud and Hybrid.
+- AI runs through a provider abstraction: local models through Ollama, plus Claude, OpenAI, Gemini and any OpenAI-compatible host. The modes are Local, Cloud and Hybrid.
 - LM Studio / Bionic is deferred.
+- The sidecar no longer runs models itself (Nov 2026). The transformers/bitsandbytes provider and its PyTorch install were removed in favour of Ollama: smaller quantized downloads, faster loading, any GPU or the CPU, tool calling, and model management through its API. Analysis that needs a model's internals (per-token probabilities, hidden states, fine-tuning) would come back as an optional PyTorch add-on, not as a chat provider.
 - A workspace is a set of external folders edited in place, with no copying.
 - The code lives in this repo. The scope is the features listed here and nothing more.
 

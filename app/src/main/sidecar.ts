@@ -6,13 +6,11 @@ import { createServer } from 'node:net'
 import type { Readable } from 'node:stream'
 
 import type { SidecarHealth, SidecarStatus } from '../shared/ipc'
-import { LogRing, lineSplitter, restartDelayMs, type SidecarPaths, torchInstallCommands } from './sidecarUtil'
+import { LogRing, lineSplitter, restartDelayMs, type SidecarPaths } from './sidecarUtil'
 
 const STARTUP_TIMEOUT_MS = 90_000
 const STARTUP_POLL_MS = 300
 const HEALTH_POLL_MS = 10_000
-/** While the sidecar is still probing PyTorch, so the answer shows up promptly. */
-const HEALTH_POLL_PENDING_MS = 1_000
 const HEALTH_TIMEOUT_MS = 15_000
 const MAX_FAILED_POLLS = 3
 const MAX_RESTARTS = 3
@@ -49,7 +47,6 @@ function freePort(): Promise<number> {
  */
 export class SidecarManager extends EventEmitter<{ status: [SidecarStatus] }> {
   private child: Child | null = null
-  private installer: Child | null = null
   private baseUrl = ''
   private token = ''
   private generation = 0
@@ -85,7 +82,7 @@ export class SidecarManager extends EventEmitter<{ status: [SidecarStatus] }> {
   }
 
   async start(): Promise<void> {
-    if (this.child || this.installer) return
+    if (this.child) return
     this.stopping = false
     this.clearTimers()
     const generation = ++this.generation
@@ -142,7 +139,6 @@ export class SidecarManager extends EventEmitter<{ status: [SidecarStatus] }> {
   async stop(): Promise<void> {
     this.stopping = true
     this.clearTimers()
-    this.killTree(this.installer?.pid)
     const child = this.child
     if (!child || child.exitCode !== null || child.signalCode !== null) {
       this.setStatus({ state: 'stopped', health: null, error: null })
@@ -166,56 +162,6 @@ export class SidecarManager extends EventEmitter<{ status: [SidecarStatus] }> {
     await this.stop()
     this.restarts = 0
     await this.start()
-  }
-
-  /**
-   * Stops the server, installs PyTorch (from the given CUDA wheel index) and the
-   * local-model libraries into its environment, then starts it again. Output
-   * goes to the server log. Rejects if an install step fails; the server is
-   * restarted either way.
-   */
-  async installTorch(index: string): Promise<void> {
-    if (this.installer) throw new Error('PyTorch is already being installed.')
-    const commands = torchInstallCommands(this.paths.sidecarDir, index)
-    if (!existsSync(this.paths.python)) throw new Error(`Python environment not found at ${this.paths.python}. Run scripts/setup-sidecar.ps1.`)
-    await this.stop()
-    this.setStatus({ state: 'installing', health: null, error: null })
-    let failure: Error | null = null
-    for (const args of commands) {
-      this.logs.add(`[verdandi] python ${args.join(' ')}`)
-      const result = await this.runInstallStep(args)
-      if (result !== 0) {
-        failure = new Error(`Installing PyTorch failed (${result}). The log has pip's output.`)
-        break
-      }
-    }
-    this.logs.add(failure ? `[verdandi] ${failure.message}` : '[verdandi] PyTorch installed')
-    if (this.stopping && this.status.state !== 'installing') return // the app is quitting
-    this.restarts = 0
-    await this.start()
-    if (failure) throw failure
-  }
-
-  private runInstallStep(args: string[]): Promise<number | string> {
-    return new Promise((resolve) => {
-      const child = spawn(this.paths.python, args, {
-        cwd: this.paths.sidecarDir,
-        env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' },
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true,
-      })
-      this.installer = child
-      child.stdout.setEncoding('utf8')
-      child.stderr.setEncoding('utf8')
-      child.stdout.on('data', lineSplitter((line) => this.logs.add(line)))
-      child.stderr.on('data', lineSplitter((line) => this.logs.add(line)))
-      const finish = (result: number | string) => {
-        this.installer = null
-        resolve(result)
-      }
-      child.once('error', (error) => finish(error.message))
-      child.once('exit', (code, signal) => finish(code ?? `killed by ${signal}`))
-    })
   }
 
   private async waitForStartup(generation: number): Promise<SidecarHealth | null> {
@@ -243,8 +189,7 @@ export class SidecarManager extends EventEmitter<{ status: [SidecarStatus] }> {
   }
 
   private schedulePoll(generation: number): void {
-    const pending = this.status.health?.torch.state === 'pending'
-    this.pollTimer = setTimeout(() => void this.poll(generation), pending ? HEALTH_POLL_PENDING_MS : HEALTH_POLL_MS)
+    this.pollTimer = setTimeout(() => void this.poll(generation), HEALTH_POLL_MS)
   }
 
   private async poll(generation: number): Promise<void> {

@@ -11,11 +11,10 @@ Verdandi is one of three Norn apps: **Urdr Reader** is for reading (highlights f
 
 ## Setup (Windows, PowerShell)
 
-Requires Node.js 22+ and Python 3.11+.
+Requires Node.js 22+ and Python 3.11+. For local models, also install [Ollama](https://ollama.com/download).
 
 ```powershell
-.\scripts\setup-sidecar.ps1           # venv + FastAPI + CUDA PyTorch (cu126)
-.\scripts\setup-sidecar.ps1 -NoTorch  # skip the ~2.5 GB PyTorch download for now
+.\scripts\setup-sidecar.ps1           # venv + FastAPI + the AI providers' SDKs
 cd app; npm install                   # also downloads the Electron binary
 ```
 
@@ -26,7 +25,7 @@ cd app; npm install                   # also downloads the Electron binary
 .\scripts\dev.ps1 -SidecarOnly  # just the sidecar on :8765, printing its token
 ```
 
-The status bar shows the sidecar state, GPU memory, PyTorch/CUDA and which AI providers have keys. Click it for details, logs and a restart button.
+The status bar shows the sidecar state, GPU memory, whether Ollama is running and which AI providers have keys. Click it for details, logs and a restart button.
 
 API keys are set in the app under **AI → ⚙ AI settings → Keys** (stored encrypted). Keys already in the environment the app starts from (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`) also work; keys saved in the app take precedence.
 
@@ -124,7 +123,7 @@ Open the **AI** panel (button in the document header, or Ctrl+J). It has two vie
 
 **Chat** is a conversation about your work: feedback, ideas, wording. **Enter** sends and **Shift+Enter** starts a new line. With **Attach focused text** on, each message includes the selection, or the whole focused file if nothing is selected (up to about 24,000 characters; inline notes blocks are left out), along with the document and section names. The model sees the whole conversation. The conversation stays put when you switch drawers or close the panel, and keeps streaming meanwhile; **New chat** clears it, and so does reloading the window. Chat follows the same model picker, mode and routing as the tools.
 
-With **Agent** on, the chat can act on your work: ask it to tighten a section, check the piece for consistency, or carry a change through every section. It works in steps, using tools to list the open files, read them (unsaved edits included), read the outline, and search the workspace, then suggests edits. Each tool it uses shows as a line in its reply. Edits are never written directly: they appear in the editor as suggestions, exactly like a draft, so you accept or reject each one. It can only edit files that are open, and the first edit to a file in each answer saves a "Before AI" version to History. **Stop** ends it after the current step, and it stops on its own after 30 steps. Agent mode needs a model that can use tools: Claude, OpenAI, an OpenAI-compatible host, or an Ollama model that lists **tools** among its abilities (Settings → Routing → Agent); Gemini and the transformers-based local model are skipped. Small local models often use tools poorly.
+With **Agent** on, the chat can act on your work: ask it to tighten a section, check the piece for consistency, or carry a change through every section. It works in steps, using tools to list the open files, read them (unsaved edits included), read the outline, and search the workspace, then suggests edits. Each tool it uses shows as a line in its reply. Edits are never written directly: they appear in the editor as suggestions, exactly like a draft, so you accept or reject each one. It can only edit files that are open, and the first edit to a file in each answer saves a "Before AI" version to History. **Stop** ends it after the current step, and it stops on its own after 30 steps. Agent mode needs a model that can use tools: Claude, OpenAI, an OpenAI-compatible host, or an Ollama model that lists **tools** among its abilities (Settings → Routing → Agent); Gemini is skipped. Small local models often use tools poorly.
 
 Set up providers under **⚙ AI settings**:
 
@@ -138,25 +137,9 @@ Set up providers under **⚙ AI settings**:
 
 [Ollama](https://ollama.com/download) runs open models on this computer, on an NVIDIA, AMD or Apple GPU or on the processor, so nothing leaves the computer and nothing is paid per use. Install and start it; Verdandi finds it at `http://127.0.0.1:11434` (change the address under **⚙ AI settings → Local models**).
 
-**Local models** lists the models Ollama has downloaded, with size on disk, parameter count, compression (e.g. `Q4_K_M`), the longest context each takes, what it can do (tools, thinking, vision), and whether it's in memory and where. From there you can download a model by name (browse [ollama.com/library](https://ollama.com/library)) and watch its progress, delete one, free its memory, or **Use** it: that adds a model profile and puts it in every task's routing, ahead of the transformers model (and in Agent only if it can use tools). In **Local** mode only local models run.
+**Local models** lists the models Ollama has downloaded, with size on disk, parameter count, compression (e.g. `Q4_K_M`), the longest context each takes, what it can do (tools, thinking, vision), and whether it's in memory and where. From there you can download a model by name (browse [ollama.com/library](https://ollama.com/library)) and watch its progress, delete one, free its memory, or **Use** it: that adds a model profile and puts it in every task's routing, first for Analyze and Word choice and last for the other tasks (and in Agent only if it can use tools). In **Local** mode only local models run.
 
 Each request gets a context window sized to it (at least 8K tokens, at most what the model takes), so a long document isn't silently cut. A thinking model (Qwen 3, DeepSeek R1…) answers without thinking unless its profile turns **thinking** on under **Models**.
-
-### The transformers model
-
-The transformers model runs on your own NVIDIA GPU, so nothing leaves the computer and nothing is paid per use. It needs PyTorch and the transformers stack: run `.\scripts\setup-sidecar.ps1` without `-NoTorch`. If transformers or accelerate are missing, the local model shows as unavailable, with what's missing, instead of accepting a request it can't run. With bitsandbytes installed (the setup script installs it) the model loads in 4-bit, which takes about a third of the memory; without it, it loads in 16-bit.
-
-**Choosing a model.** The default is Qwen 2.5 7B Instruct. To use another, add a profile under **⚙ AI settings → Models** with the provider **Local model (GPU)** and a Hugging Face model id (or the path of a folder holding one), then put it first under **Routing**. Instruction-tuned chat models work; base models don't. As a rough guide:
-
-| Model | Download | GPU memory (4-bit) | Notes |
-|---|---|---|---|
-| `Qwen/Qwen2.5-3B-Instruct` | about 6 GB | about 3 GB | quick; fine for word choice and short feedback |
-| `Qwen/Qwen2.5-7B-Instruct` (default) | about 15 GB | about 6 GB | the best balance on an 8–16 GB card |
-| `Qwen/Qwen2.5-14B-Instruct` | about 30 GB | about 10 GB | better drafting and analysis, slower; needs 12 GB or more |
-
-A model that doesn't fit entirely on the GPU is refused rather than run slowly on the CPU.
-
-**The first run downloads the model.** It goes into the Hugging Face cache (`%USERPROFILE%\.cache\huggingface\hub`; set `HF_HOME` before starting the app to put it elsewhere), and only the first time. The chat shows how far it has got every few seconds, then how long loading onto the GPU is taking. The download keeps going if you close the chat or start a new one, and a later message picks it up where it is. If the app or the computer stops mid-download, the next run starts that file again; the partial files the stopped download left are removed once the model is complete. After that, loading takes a minute or so, and the model is unloaded after 10 idle minutes to give the GPU memory back.
 
 Every run is logged (task, model, token usage, input hash, output) to `%APPDATA%\Verdandi Writer\ai-history\<month>.jsonl`.
 

@@ -22,15 +22,6 @@ class GpuStatus(BaseModel):
     error: str | None
 
 
-class TorchStatus(BaseModel):
-    state: Literal["pending", "ready"]
-    installed: bool | None
-    version: str | None
-    cuda_available: bool
-    cuda_version: str | None
-    error: str | None
-
-
 class ProviderStatus(BaseModel):
     id: str
     label: str
@@ -48,9 +39,7 @@ class Health(BaseModel):
     pid: int
     uptime_s: float
     gpu: GpuStatus
-    torch: TorchStatus
     providers: list[ProviderStatus]
-    models_loaded: list[str]
 
 
 class RunMessage(BaseModel):

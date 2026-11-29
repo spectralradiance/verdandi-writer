@@ -1,16 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { describeGpu, describeTorch, folderName } from './format'
-import type { TorchStatus } from './ipc'
-
-const torch: TorchStatus = {
-  state: 'ready',
-  installed: true,
-  version: '2.14.0',
-  cuda_available: true,
-  cuda_version: '12.6',
-  error: null,
-}
+import { describeGpu, folderName } from './format'
 
 describe('describeGpu', () => {
   it('shortens NVIDIA names and reports free memory', () => {
@@ -32,15 +22,6 @@ describe('describeGpu', () => {
   it('explains a missing GPU', () => {
     expect(describeGpu({ available: false, devices: [], error: 'nvidia-smi not found' }))
       .toBe('No GPU (nvidia-smi not found)')
-  })
-})
-
-describe('describeTorch', () => {
-  it('covers each probe outcome', () => {
-    expect(describeTorch({ ...torch, state: 'pending' })).toBe('PyTorch: checking…')
-    expect(describeTorch({ ...torch, installed: false })).toBe('PyTorch: not installed')
-    expect(describeTorch({ ...torch, cuda_available: false })).toBe('PyTorch 2.14.0 · CPU only')
-    expect(describeTorch(torch)).toBe('PyTorch 2.14.0 · CUDA 12.6')
   })
 })
 

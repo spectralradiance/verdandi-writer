@@ -670,8 +670,7 @@ button[aria-pressed='true'] {
   background: var(--ok);
 }
 
-.dot-starting,
-.dot-installing {
+.dot-starting {
   background: var(--warn);
 }
 
@@ -2445,13 +2444,6 @@ button.primary {
   display: flex;
   gap: 4px;
   margin-left: auto;
-}
-
-.ai-server-install {
-  display: inline-flex;
-  gap: 6px;
-  margin-left: 10px;
-  vertical-align: middle;
 }
 
 .ai-server .facts {
