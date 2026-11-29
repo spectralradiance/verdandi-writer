@@ -132,6 +132,13 @@ function aiSettingsState(): AiSettingsState {
   }
 }
 
+/** Tells the window the AI settings changed, so every view of them stays current, and returns them. */
+function aiSettingsChanged(): AiSettingsState {
+  const state = aiSettingsState()
+  mainWindow?.webContents.send(IPC.aiSettingsChanged, state)
+  return state
+}
+
 /** Renders HTML to PDF in a hidden window with scripts disabled. */
 async function printToPdf(html: string): Promise<Buffer> {
   const file = join(app.getPath('temp'), `verdandi-export-${randomUUID()}.html`)
@@ -463,20 +470,26 @@ function registerIpc(): void {
   ipcMain.handle(IPC.aiSettings, () => aiSettingsState())
   ipcMain.handle(IPC.aiSaveConfig, (_event, config: AiConfig) => {
     settings.update({ ai: normalizeAiConfig(config) })
-    return aiSettingsState()
+    return aiSettingsChanged()
+  })
+  ipcMain.handle(IPC.aiSetMode, (_event, mode: unknown) => {
+    if (mode !== 'local' && mode !== 'cloud' && mode !== 'hybrid') throw new TypeError('Unknown AI mode.')
+    // Only the mode: a view holding an older copy of the config must not overwrite newer profiles.
+    settings.update({ ai: { ...settings.get().ai, mode } })
+    return aiSettingsChanged()
   })
   ipcMain.handle(IPC.aiSetKey, async (_event, name: unknown, value: unknown) => {
     if (!SECRET_NAMES.includes(name as SecretName)) throw new TypeError('Unknown key name.')
     secrets.set(name as SecretName, typeof value === 'string' ? value : null)
     await sidecar.restart()
-    return aiSettingsState()
+    return aiSettingsChanged()
   })
   ipcMain.handle(IPC.aiSetCompatBaseUrl, async (_event, url: unknown) => {
     const value = text(url).trim()
     if (value && !/^https?:\/\//i.test(value)) throw new Error('The base URL must start with http:// or https://')
     settings.update({ compatBaseUrl: value })
     await sidecar.restart()
-    return aiSettingsState()
+    return aiSettingsChanged()
   })
   ipcMain.handle(IPC.aiOpenPrompts, async () => {
     await prompts.ensureDefaults()
@@ -509,7 +522,7 @@ function registerIpc(): void {
     if (value && !/^https?:\/\//i.test(value)) throw new Error('The Ollama address must start with http:// or https://')
     settings.update({ ollamaUrl: value === DEFAULT_OLLAMA_URL ? '' : value })
     await sidecar.restart()
-    return aiSettingsState()
+    return aiSettingsChanged()
   })
 
   ipcMain.handle(IPC.filesRename, async (_event, file: unknown, name: unknown) => {

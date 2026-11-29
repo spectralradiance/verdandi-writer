@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils } from 'electron'
 
-import type { AiEvent } from '../shared/ai'
+import type { AiEvent, AiSettingsState } from '../shared/ai'
 import { type DailyWords, type DictionaryDownload, IPC, type OllamaPullProgress, type VerdandiApi, type SearchStatus, type MenuCommand, type SidecarStatus, type WorkspaceState } from '../shared/ipc'
 
 const api: VerdandiApi = {
@@ -96,6 +96,14 @@ const api: VerdandiApi = {
   ai: {
     settings: () => ipcRenderer.invoke(IPC.aiSettings),
     saveConfig: (config) => ipcRenderer.invoke(IPC.aiSaveConfig, config),
+    setMode: (mode) => ipcRenderer.invoke(IPC.aiSetMode, mode),
+    onSettings: (listener) => {
+      const handler = (_event: IpcRendererEvent, state: AiSettingsState): void => listener(state)
+      ipcRenderer.on(IPC.aiSettingsChanged, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC.aiSettingsChanged, handler)
+      }
+    },
     setKey: (name, value) => ipcRenderer.invoke(IPC.aiSetKey, name, value),
     setCompatBaseUrl: (url) => ipcRenderer.invoke(IPC.aiSetCompatBaseUrl, url),
     openPrompts: () => ipcRenderer.invoke(IPC.aiOpenPrompts),

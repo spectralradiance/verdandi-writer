@@ -214,7 +214,7 @@ import type { HfModel, HfVariant } from './localModels'
 import type { FieldChange, Layer, LayerChange } from './layers'
 import type { StyleMetrics, StylePoint } from './analysis'
 import type { SavedView } from './views'
-import type { AiConfig, AiEvent, AiMessage, AiRunRequest, AiSettingsState, SecretName } from './ai'
+import type { AiConfig, AiEvent, AiMessage, AiMode, AiRunRequest, AiSettingsState, SecretName } from './ai'
 import type { Preferences } from './preferences'
 
 export interface SearchHit {
@@ -406,6 +406,10 @@ export interface VerdandiApi {
   ai: {
     settings(): Promise<AiSettingsState>
     saveConfig(config: AiConfig): Promise<AiSettingsState>
+    /** Changes only the mode, leaving profiles and routing as stored. */
+    setMode(mode: AiMode): Promise<AiSettingsState>
+    /** Called whenever the AI settings are saved, from any view. */
+    onSettings(listener: (state: AiSettingsState) => void): () => void
     /** Stores (or with null, clears) an API key; the AI server restarts to pick it up. */
     setKey(name: SecretName, value: string | null): Promise<AiSettingsState>
     setCompatBaseUrl(url: string): Promise<AiSettingsState>
@@ -509,6 +513,8 @@ export const IPC = {
   lexiconRemove: 'lexicon:remove',
   aiSettings: 'ai:settings',
   aiSaveConfig: 'ai:save-config',
+  aiSetMode: 'ai:set-mode',
+  aiSettingsChanged: 'ai:settings-changed',
   aiSetKey: 'ai:set-key',
   aiSetCompatBaseUrl: 'ai:set-compat-base-url',
   aiOpenPrompts: 'ai:open-prompts',

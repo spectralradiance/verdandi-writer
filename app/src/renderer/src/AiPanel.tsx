@@ -129,6 +129,8 @@ export function AiPanel({ workspace, status, onOpenSettings }: AiPanelProps) {
 
   useEffect(() => {
     void refreshSettings()
+    // Settings saved elsewhere (the AI settings dialog) replace this copy, so it never goes stale.
+    return window.verdandi.ai.onSettings(setSettings)
   }, [refreshSettings])
 
   /** Puts a finished draft into its editor as suggestions, after a restore point is saved to History. */
@@ -237,8 +239,7 @@ export function AiPanel({ workspace, status, onOpenSettings }: AiPanelProps) {
   }
 
   const setMode = (mode: AiMode) => {
-    if (!settings) return
-    void window.verdandi.ai.saveConfig({ ...settings.config, mode }).then(setSettings)
+    void window.verdandi.ai.setMode(mode).then(setSettings)
   }
 
   const configured = (providerId: string) => providers.find((provider) => provider.id === providerId)?.configured ?? false
