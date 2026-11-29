@@ -8,6 +8,7 @@ import type { WordInContext } from './editor/MarkdownEditor'
 import { AiMarkdown } from './AiMarkdown'
 import { AiServerLine } from './AiServer'
 import type { AgentHost } from './agentTools'
+import { chatAttachment, type ChatAttachment } from './chatAttachment'
 import { chatStore } from './chatStore'
 import { readPref, writePref } from './prefs'
 import { errorMessage } from './target'
@@ -100,9 +101,6 @@ const MODES: { id: AiMode; label: string; title: string }[] = [
   { id: 'hybrid', label: 'Hybrid', title: 'Each task uses its routing order (Settings → Routing)' },
   { id: 'cloud', label: 'Cloud', title: 'Only cloud providers' },
 ]
-
-/** Focused text attached to a chat message, capped to keep prompts reasonable. */
-const CHAT_CONTEXT_CHARS = 24_000
 
 type PanelView = 'tools' | 'chat'
 
@@ -372,6 +370,7 @@ function AiChat({ workspace, profileId, top }: { workspace: AiWorkspace; profile
   const [agent, setAgentState] = useState(() => readPref('aiAgent') === 'on')
   const log = useRef<HTMLDivElement>(null)
   const busy = chat.busy
+  const attachment = useAttachment(workspace)
 
   const setAgent = (on: boolean) => {
     writePref('aiAgent', on ? 'on' : null)
@@ -387,19 +386,10 @@ function AiChat({ workspace, profileId, top }: { workspace: AiWorkspace; profile
     const message = draft.trim()
     if (!message || busy) return
     const active = workspace.readActive()
-    const variables = { document: active?.document ?? '', section: active?.section ? `Section: ${active.section}` : '', context: '' }
-    let contextLabel: string | undefined
-    if (attach && active) {
-      const selected = active.selection.trim()
-      const text = selected || active.text
-      if (text.trim()) {
-        const capped = text.length > CHAT_CONTEXT_CHARS ? `${text.slice(0, CHAT_CONTEXT_CHARS)}\n[…cut for length]` : text
-        variables.context = `## ${selected ? 'Selected passage' : 'Focused text'}\n${capped}`
-        contextLabel = selected ? 'with the selection' : `with ${workspace.focus?.label ?? 'the focused text'}`
-      }
-    }
+    const attached = attach ? chatAttachment(active, workspace.focus?.label ?? null) : null
+    const variables = { document: active?.document ?? '', section: active?.section ? `Section: ${active.section}` : '', context: attached?.context ?? '' }
     setDraft('')
-    void chatStore.send(message, variables, { profileId: profileId || undefined, contextLabel, agent: agent ? workspace.agent : null })
+    void chatStore.send(message, variables, { profileId: profileId || undefined, contextLabel: attached?.sentLabel, agent: agent ? workspace.agent : null })
   }
 
   return (
@@ -408,8 +398,8 @@ function AiChat({ workspace, profileId, top }: { workspace: AiWorkspace; profile
         {top}
         {chat.turns.length === 0 && (
           <p className="lexical-hint">
-            Ask about the text you are working on: feedback, ideas, wording. With “Attach focused text” on, each message
-            includes the selection, or the whole focused file. With “Agent” on, it can also read your open files, search
+            Ask about the text you are working on: feedback, ideas, wording. With “Attach” on, each message includes
+            the selection, or the whole focused file if nothing is selected; the line under the message box shows which. With “Agent” on, it can also read your open files, search
             the workspace and suggest edits, which appear in the editor for you to accept or reject.
           </p>
         )}
@@ -452,11 +442,18 @@ function AiChat({ workspace, profileId, top }: { workspace: AiWorkspace; profile
             }
           }}
         />
+        {attach && (
+          <div className={`ai-chat-attachment ai-chat-attachment-${attachment.kind}`}
+            title={attachment.kind === 'none' ? undefined : `${attachment.kind === 'selection' ? 'The selected text' : 'The whole file'} is sent with each message${attachment.detail ? ` (${attachment.detail})` : ''}. Select text in the editor to send only that.`}>
+            <span className="ai-chat-attachment-label">{attachment.label}</span>
+            {attachment.detail && <span className="ai-chat-attachment-detail">{attachment.detail}</span>}
+          </div>
+        )}
         <div className="ai-chat-controls">
           <div className="ai-chat-options">
             <label className="ai-chat-attach" title="Send the selection, or the whole focused file, with each message">
               <input type="checkbox" checked={attach} onChange={(event) => setAttach(event.target.checked)} />
-              Attach focused text
+              {attachment.kind === 'selection' ? 'Attach selection' : attachment.kind === 'file' ? 'Attach whole file' : 'Attach focused text'}
             </label>
             <label className="ai-chat-attach" title="Let the model read open files, search the workspace and suggest edits (Claude or an OpenAI-style model; Settings → Routing → Agent)">
               <input type="checkbox" checked={agent} onChange={(event) => setAgent(event.target.checked)} />
@@ -491,4 +488,35 @@ function MetricsTable({ metrics }: { metrics: TextMetrics }) {
       ))}
     </dl>
   )
+}
+
+/**
+ * What "Attach" would send now, kept current as the selection or focused file changes.
+ * Reads after the editor settles (selection changes, typing, clicks), not on every keystroke.
+ */
+function useAttachment(workspace: AiWorkspace): ChatAttachment {
+  const read = () => chatAttachment(workspace.readActive(), workspace.focus?.label ?? null)
+  const [attachment, setAttachment] = useState(read)
+  const refresh = useEffectEvent(() => setAttachment(read()))
+  const focusLabel = workspace.focus?.label
+
+  useEffect(() => {
+    let timer = 0
+    const update = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(refresh, 200)
+    }
+    update()
+    document.addEventListener('selectionchange', update)
+    document.addEventListener('keyup', update)
+    document.addEventListener('mouseup', update)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('selectionchange', update)
+      document.removeEventListener('keyup', update)
+      document.removeEventListener('mouseup', update)
+    }
+  }, [focusLabel])
+
+  return attachment
 }

@@ -3658,3 +3658,40 @@ h5.section-name, h6.section-name { font-size: 1em; color: var(--muted); }
 /* A list layer first: the document as one outline, each section's name over its items. */
 .section-grid.primary-list .section-name-line { padding-top: 8px; }
 
+
+/* AI chat: what "Attach" will send, under the message box */
+.ai-chat-attachment {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  min-width: 0;
+  margin: 4px 0 2px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.ai-chat-attachment-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ai-chat-attachment-file .ai-chat-attachment-label {
+  font-weight: 600;
+}
+
+.ai-chat-attachment-selection .ai-chat-attachment-label {
+  font-style: italic;
+}
+
+.ai-chat-attachment-none .ai-chat-attachment-label {
+  color: var(--muted);
+}
+
+.ai-chat-attachment-detail {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
