@@ -88,7 +88,7 @@ Each section has a **⋯ menu** (at the top right of the row): **Rename section*
 
 Edits on either side go straight into the file: notes typed for a section without any start a `::: notes` block at its end, and existing blocks stay where they are in the text. A heading or notes markers typed into a side are sorted into rows when you leave it. **Ctrl+Alt+N** moves round a section's text and its other layers, opening them beside it, and the arrow keys move on to the next or previous section at the end of one. Headings inside notes never start a section. Word counts keep the layers apart (the status bar counts the focus layer only: its words, reading time, and how many sections have something in it), exports leave notes out (or export only the notes), AI Analyze ignores them, and **Draft output from notes** drafts the section at the cursor from its notes.
 
-**New document** (folder right-click, or the + on a folder) makes a document folder with one empty section, "Introduction".
+**New document** (folder right-click, or the + on a folder) makes a document folder with one empty section, "Introduction". An empty section shows only its name, taking little room; click beside or under the name to write in it, and it shrinks back if you leave it empty.
 
 ## Working in the sidebar
 

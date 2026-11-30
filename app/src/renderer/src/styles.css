@@ -3777,3 +3777,16 @@ h5.section-name, h6.section-name { font-size: 1em; color: var(--muted); }
   color: var(--muted);
   font-size: 16px;
 }
+
+/* An empty section: only its name, until it is clicked (SectionGrid.tsx, openEmpty).
+   CodeMirror draws an empty text as one line holding only a <br>. */
+.section-row:has(> .section-primary:not(:focus-within) .cm-content > .cm-line:only-child > br:only-child),
+.section-row:has(> .section-primary .cell-asleep:empty) {
+  cursor: text;
+}
+
+.section-primary:not(:focus-within):has(.cm-content > .cm-line:only-child > br:only-child) > .cell-body,
+.section-primary:has(.cell-asleep:empty) > .cell-body {
+  height: 8px;
+  overflow: hidden;
+}

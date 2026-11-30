@@ -1,7 +1,7 @@
 import type { ChangeSet } from '@codemirror/state'
 import type { EditorView, KeyBinding } from '@codemirror/view'
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Ellipsis, PanelRightClose, PanelRightOpen, Rows3, X } from 'lucide-react'
-import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { suggestEdits } from '../../../shared/diff'
 import { type Layer, layerLabel } from '../../../shared/layers'
@@ -105,8 +105,9 @@ export function kindLabel(kind: CellKind): string {
   return layerLabel(kind)
 }
 
-function placeholderFor(kind: CellKind): string {
-  if (kind === 'output') return 'Write here…'
+function placeholderFor(kind: CellKind): string | undefined {
+  // An empty section shows only its name (and takes little room) until it is clicked.
+  if (kind === 'output') return undefined
   if (kind === 'notes') return 'Notes for this section…'
   return `${kindLabel(kind)} for this section…`
 }
@@ -1083,6 +1084,12 @@ function Cell({ id, kind, initialText, props }: { id: number; kind: CellKind; in
 
 const noop = () => {}
 
+/** An editor whose text is empty: CodeMirror draws one line holding only a <br>. */
+function emptyEditor(content: Element): boolean {
+  const lines = content.querySelectorAll('.cm-line')
+  return lines.length === 1 && !lines[0].textContent
+}
+
 /** The open section's layer in the right column. */
 function SideCell({ id, kind, initialText, cell }: { id: number; kind: CellKind; initialText: () => string; cell: (kind: CellKind) => CellProps }) {
   return <Cell id={id} kind={kind} initialText={initialText} props={cell(kind)} />
@@ -1167,6 +1174,21 @@ function SectionRow({
     return () => observer.disconnect()
   }, [awake])
   const sectionName = title ?? 'Before the first section'
+  /**
+   * An empty section shrinks to its name (styles.css, "An empty section"); a click
+   * on the name or the space under it puts the cursor in its text, which opens it for typing. Whether
+   * it is empty is read from the editor itself, so text arriving any way (typing, undo, an AI draft,
+   * a change on disk) opens it.
+   */
+  const openEmpty = (event: ReactMouseEvent) => {
+    const body = primaryBody.current
+    if (!body || (event.target as Element).closest('button, input, a, [role="menu"], .cm-editor')) return
+    const content = body.querySelector<HTMLElement>('.cm-content')
+    if (content ? !emptyEditor(content) : body.textContent?.trim()) return
+    event.preventDefault()
+    if (content) content.focus()
+    else setAwake(true)
+  }
 
   // How tall the primary side's text is, for the secondary side when the two are stacked.
   useLayoutEffect(() => {
@@ -1233,6 +1255,7 @@ function SectionRow({
         'section-row', sideShown ? '' : 'secondary-hidden', layers?.open ? 'layers-open' : '', title === null ? 'section-preamble' : '',
         nameLine ? 'has-name-line' : '', collapsed ? 'collapsed' : '',
       ].filter(Boolean).join(' ')}
+      onMouseDown={collapsed ? undefined : openEmpty}
       style={style}
       data-section={sectionName}
       data-row={id}
