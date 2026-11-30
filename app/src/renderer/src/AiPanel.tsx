@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useEffectEvent, useRef, useStat
 
 import type { AiEvent, AiMode, AiSettingsState, AiTask } from '../../shared/ai'
 import { PROVIDERS } from '../../shared/ai'
+import { chatTitle } from '../../shared/chat'
 import type { SidecarStatus } from '../../shared/ipc'
 import { describeMetrics, measureText, type TextMetrics } from '../../shared/readability'
 import type { WordInContext } from './editor/MarkdownEditor'
@@ -10,6 +11,7 @@ import { AiServerLine } from './AiServer'
 import type { AgentHost } from './agentTools'
 import { chatAttachment, type ChatAttachment } from './chatAttachment'
 import { chatStore } from './chatStore'
+import { ChatHistoryList } from './ChatHistoryList'
 import { readPref, writePref } from './prefs'
 import { errorMessage } from './target'
 import { Settings } from 'lucide-react'
@@ -368,6 +370,7 @@ function AiChat({ workspace, profileId, top }: { workspace: AiWorkspace; profile
   const [draft, setDraft] = useState('')
   const [attach, setAttach] = useState(true)
   const [agent, setAgentState] = useState(() => readPref('aiAgent') === 'on')
+  const [showHistory, setShowHistory] = useState(false)
   const log = useRef<HTMLDivElement>(null)
   const busy = chat.busy
   const attachment = useAttachment(workspace)
@@ -396,14 +399,26 @@ function AiChat({ workspace, profileId, top }: { workspace: AiWorkspace; profile
     <div className="ai-chat">
       <div className="ai-chat-log" ref={log}>
         {top}
-        {chat.turns.length === 0 && (
+        <div className="ai-chat-bar">
+          <button type="button" className="link-button" aria-expanded={showHistory} onClick={() => setShowHistory((shown) => !shown)}
+            title="Chats are saved as you go; open an earlier one to read or continue it">
+            {showHistory ? '← Back to chat' : 'History'}
+          </button>
+          {!showHistory && chat.turns.length > 0 && <span className="ai-chat-title">{chatTitle(chat.turns)}</span>}
+          {(chat.turns.length > 0 || showHistory) && (
+            <button type="button" className="link-button" disabled={chat.turns.length === 0 && !showHistory}
+              onClick={() => { chatStore.clear(); setShowHistory(false) }} title="Start a new chat; this one stays in History">New chat</button>
+          )}
+        </div>
+        {showHistory && <ChatHistoryList currentId={chat.id} saves={chat.saves} busy={busy} onOpened={() => setShowHistory(false)} />}
+        {!showHistory && chat.turns.length === 0 && (
           <p className="lexical-hint">
             Ask about the text you are working on: feedback, ideas, wording. With “Attach” on, each message includes
-            the selection, or the whole focused file if nothing is selected; the line under the message box shows which. With “Agent” on, it can also read your open files, search
+            the selection, or the whole focused file if nothing is selected; the line under the message box shows which. Chats are saved as you go; History lists them. With “Agent” on, it can also read your open files, search
             the workspace and suggest edits, which appear in the editor for you to accept or reject.
           </p>
         )}
-        {chat.turns.map((turn, index) => (
+        {!showHistory && chat.turns.map((turn, index) => (
           <div key={index} className={`ai-chat-turn ai-chat-${turn.role}`}>
             {turn.role === 'user' ? (
               <>
@@ -460,7 +475,6 @@ function AiChat({ workspace, profileId, top }: { workspace: AiWorkspace; profile
               Agent
             </label>
           </div>
-          {chat.turns.length > 0 && <button type="button" className="link-button" onClick={() => chatStore.clear()}>New chat</button>}
           {busy
             ? <button type="button" onClick={() => chatStore.cancel()}>Stop</button>
             : <button type="submit" className="primary" disabled={!draft.trim()}>Send</button>}

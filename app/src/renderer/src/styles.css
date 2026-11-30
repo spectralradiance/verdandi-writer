@@ -3695,3 +3695,85 @@ h5.section-name, h6.section-name { font-size: 1em; color: var(--muted); }
   flex: 0 0 auto;
   white-space: nowrap;
 }
+
+/* AI chat: the bar above the conversation (History, title, New chat) and the saved-chats list */
+.ai-chat-bar {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.ai-chat-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ai-chat-bar > .link-button:last-child {
+  margin-left: auto;
+}
+
+.chat-history ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-history li {
+  display: flex;
+  align-items: center;
+  border-top: 1px solid var(--border);
+}
+
+.chat-history li.chat-history-current {
+  background: var(--surface);
+}
+
+.chat-history-open {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 4px;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.chat-history-open:disabled {
+  cursor: default;
+}
+
+.chat-history-open:not(:disabled):hover .chat-history-title {
+  text-decoration: underline;
+}
+
+.chat-history-title,
+.chat-history-meta {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.chat-history-meta {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.chat-history-filter {
+  width: 100%;
+  margin-bottom: 6px;
+}
+
+.chat-history-delete {
+  padding: 2px 8px;
+  color: var(--muted);
+  font-size: 16px;
+}

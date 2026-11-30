@@ -118,6 +118,12 @@ const api: VerdandiApi = {
       }
     },
   },
+  chats: {
+    list: () => ipcRenderer.invoke(IPC.chatsList),
+    load: (id) => ipcRenderer.invoke(IPC.chatsLoad, id),
+    save: (chat) => ipcRenderer.invoke(IPC.chatsSave, chat),
+    remove: (id) => ipcRenderer.invoke(IPC.chatsRemove, id),
+  },
   ollama: {
     status: () => ipcRenderer.invoke(IPC.ollamaStatus),
     pull: (name) => ipcRenderer.invoke(IPC.ollamaPull, name),

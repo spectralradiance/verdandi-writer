@@ -6,11 +6,13 @@ import { dirname, extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { type AiConfig, type AiMessage, type AiRunRequest, type AiSettingsState, DEFAULT_OLLAMA_URL, normalizeAiConfig, SECRET_NAMES, type SecretName } from '../shared/ai'
+import type { SavedChat } from '../shared/chat'
 import { type DictionaryDownload, type DictionaryStatus, type ExportOptions, IPC, LOCAL_FILE_SCHEME, type LexiconEntry, type WorkspaceState, type WriteRequest } from '../shared/ipc'
 import { type FieldChange, type LayerChange, layerNamesOf } from '../shared/layers'
 import { pathFromLocalFileUrl } from '../shared/paths'
 import { MARGIN_INCHES, normalizePreferences } from '../shared/preferences'
 import { AiBridge } from './aiBridge'
+import { ChatHistory } from './chatHistory'
 import { HuggingFaceClient } from './huggingFace'
 import { OllamaClient } from './ollama'
 import { Dictionary } from './dictionary'
@@ -80,6 +82,7 @@ function ollamaUrl(): string {
 }
 const prompts = new PromptStore(join(app.getPath('userData'), 'prompts'))
 const snapshots = new SnapshotStore(join(app.getPath('userData'), 'snapshots'))
+const chats = new ChatHistory(join(app.getPath('userData'), 'chats'))
 const writingStats = new WritingStats(join(app.getPath('userData'), 'stats.json'))
 const styleHistory = new StyleHistory(join(app.getPath('userData'), 'style-history.json'))
 const ai = new AiBridge({
@@ -510,6 +513,16 @@ function registerIpc(): void {
     }
     return renderTemplate(await prompts.template(task as AiRunRequest['task']), variables as Record<string, string>)
   })
+  ipcMain.handle(IPC.chatsList, () => chats.list())
+  ipcMain.handle(IPC.chatsLoad, (_event, id: unknown) => chats.load(text(id)))
+  ipcMain.handle(IPC.chatsSave, (_event, chat: unknown) => {
+    const value = chat as Partial<SavedChat> | null
+    if (!value || typeof value.id !== 'string' || typeof value.createdAt !== 'string' || !Array.isArray(value.turns) || !Array.isArray(value.transcript)) {
+      throw new TypeError('Not a chat.')
+    }
+    return chats.save({ id: value.id, createdAt: value.createdAt, turns: value.turns, transcript: value.transcript })
+  })
+  ipcMain.handle(IPC.chatsRemove, (_event, id: unknown) => chats.remove(text(id)))
   ipcMain.handle(IPC.ollamaStatus, () => ollama.status())
   ipcMain.handle(IPC.ollamaSearchHf, (_event, query: unknown) => huggingFace.search(text(query)))
   ipcMain.handle(IPC.ollamaHfVariants, (_event, repo: unknown) => huggingFace.variants(text(repo)))

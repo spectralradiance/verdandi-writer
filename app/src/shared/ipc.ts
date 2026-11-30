@@ -210,6 +210,7 @@ export interface LexiconEntry {
   note: string
 }
 
+import type { ChatSummary, SavedChat } from './chat'
 import type { HfModel, HfVariant } from './localModels'
 import type { FieldChange, Layer, LayerChange } from './layers'
 import type { StyleMetrics, StylePoint } from './analysis'
@@ -421,6 +422,15 @@ export interface VerdandiApi {
     render(task: AiRunRequest['task'], variables: Record<string, string>): Promise<{ system: string; messages: AiMessage[] }>
     onEvent(listener: (runId: string, event: AiEvent) => void): () => void
   }
+  /** The AI panel's saved chats (app/src/main/chatHistory.ts). */
+  chats: {
+    /** Newest first. */
+    list(): Promise<ChatSummary[]>
+    load(id: string): Promise<SavedChat | null>
+    /** Returns the chat's summary, or null when it has no messages yet (and so isn't kept). */
+    save(chat: Pick<SavedChat, 'id' | 'createdAt' | 'turns' | 'transcript'>): Promise<ChatSummary | null>
+    remove(id: string): Promise<void>
+  }
   /** Models in Ollama, managed through its API from the main process. */
   ollama: {
     status(): Promise<OllamaStatus>
@@ -522,6 +532,10 @@ export const IPC = {
   aiCancel: 'ai:cancel',
   aiRender: 'ai:render',
   aiEvent: 'ai:event',
+  chatsList: 'chats:list',
+  chatsLoad: 'chats:load',
+  chatsSave: 'chats:save',
+  chatsRemove: 'chats:remove',
   ollamaStatus: 'ollama:status',
   ollamaPull: 'ollama:pull',
   ollamaCancelPull: 'ollama:cancel-pull',
