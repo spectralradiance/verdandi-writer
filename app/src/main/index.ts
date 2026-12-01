@@ -326,12 +326,24 @@ function registerIpc(): void {
     return preferences
   })
   ipcMain.handle(IPC.sidecarStatus, () => sidecar.getStatus())
-  ipcMain.on(IPC.windowMenu, (event, x: unknown, y: unknown) => {
+  ipcMain.handle(IPC.windowMenuNames, () => Menu.getApplicationMenu()?.items.map((item) => item.label) ?? [])
+  ipcMain.handle(IPC.windowMenu, (event, x: unknown, y: unknown, index: unknown) => new Promise<void>((resolve) => {
     const window = BrowserWindow.fromWebContents(event.sender)
-    if (!window || typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return
+    const whole = Menu.getApplicationMenu()
+    const menu = typeof index === 'number' ? whole?.items[index]?.submenu : whole
+    if (!window || !menu || typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return resolve()
     // The page's pixels are the window's times the zoom.
     const zoom = event.sender.getZoomFactor()
-    Menu.getApplicationMenu()?.popup({ window, x: Math.round(x * zoom), y: Math.round(y * zoom) })
+    menu.popup({ window, x: Math.round(x * zoom), y: Math.round(y * zoom), callback: () => resolve() })
+  }))
+  ipcMain.on(IPC.windowMenuState, (_event, state: unknown) => {
+    if (typeof state !== 'object' || state === null) return
+    const menu = Menu.getApplicationMenu()
+    for (const id of ['toggleLive', 'focus'] as const) {
+      const value = (state as Record<string, unknown>)[id]
+      const item = menu?.getMenuItemById(id)
+      if (item && typeof value === 'boolean') item.checked = value
+    }
   })
   ipcMain.on(IPC.windowTitleBar, (event, colors: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)

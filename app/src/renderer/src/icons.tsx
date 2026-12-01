@@ -1,4 +1,4 @@
-import { BookOpen, Folder, ListTree, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Search, Settings, Sparkles } from 'lucide-react'
+import { BookOpen, Folder, ListTree, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Search, Sparkles } from 'lucide-react'
 
 // Lucide line icons, 16px, drawn in the current text color. The wrappers keep one
 // size and stroke weight across the app; use lucide-react directly for one-offs.
@@ -11,7 +11,6 @@ export const SparkleIcon = () => <Sparkles size={SIZE} strokeWidth={STROKE} aria
 export const FilesIcon = () => <Folder size={SIZE} strokeWidth={STROKE} aria-hidden="true" />
 export const OutlineIcon = () => <ListTree size={SIZE} strokeWidth={STROKE} aria-hidden="true" />
 export const SearchIcon = () => <Search size={SIZE} strokeWidth={STROKE} aria-hidden="true" />
-export const GearIcon = () => <Settings size={SIZE} strokeWidth={STROKE} aria-hidden="true" />
 
 /** A window with one pane marked: toggles that pane. */
 export function PaneIcon({ side, open }: { side: 'left' | 'right'; open: boolean }) {

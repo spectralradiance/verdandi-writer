@@ -19,7 +19,7 @@ import { StatsDialog } from './StatsDialog'
 import { StatusBar } from './StatusBar'
 import { type ChromeSlots, ChromeSlotsProvider, NO_SLOTS, TitleBar } from './TitleBar'
 import { type ActivePane, errorMessage, type OpenTarget, parseTarget, sameTarget } from './target'
-import { IconButton, ModeToggles } from './Toolbar'
+import { IconButton } from './Toolbar'
 import { ReadAloud } from './ReadAloud'
 import { type ReadingSource, selectionSource } from './readingSources'
 import { SearchPanel } from './SearchPanel'
@@ -293,6 +293,8 @@ export function App() {
     })
   }, [])
   const toggleFocus = useCallback(() => setFocusMode((value) => !value), [])
+  // Live preview and focus mode are switches in the View menu: it shows them ticked.
+  useEffect(() => window.verdandi.window.setMenuState({ toggleLive: live, focus: focusMode }), [live, focusMode])
 
   const changePreferences = useCallback((next: Preferences) => {
     applyAppearance(next)
@@ -507,7 +509,6 @@ export function App() {
   const activePath = active?.path ?? target?.path ?? null
   const outline = useOutline(target, docSections, reloadToken)
   const activeInfo = activePath ? infos[activePath] ?? null : null
-  const mode = { live, focusMode, onToggleLive: toggleLive, onToggleFocus: toggleFocus }
   /** The places in the title bar and status bar for the open document's folder, buttons and save state. */
   const [chromeSlots, setChromeSlots] = useState<ChromeSlots>(NO_SLOTS)
   const slotRefs = useMemo(() => {
@@ -649,7 +650,6 @@ export function App() {
                   const pane = panes.current.get(target.path)
                   if (pane) setShowStats({ text: pane.getText(), layerNames: pane.layerNames() })
                 }} />
-                <ModeToggles {...mode} />
               </>
             )}
             onInfo={(next) => callbacks.onInfo(target.path, next)}
@@ -721,7 +721,6 @@ export function App() {
         documentInfo={activeInfo}
         todayWords={todayWords}
         statusSlot={slotRefs.status}
-        onSettings={() => setAppSettingsOpen(true)}
       />
       {converted && (
         <div

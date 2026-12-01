@@ -276,6 +276,42 @@ button[aria-pressed='true'] {
   color: var(--accent);
 }
 
+/* The app menu's names, as words; the one open stays lit until its menu closes. */
+.titlebar-menus {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin-right: 6px;
+}
+
+.titlebar button.titlebar-menu {
+  min-width: 0;
+  padding: 0 8px;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.titlebar button[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+  color: var(--text);
+}
+
+/* A wide window shows the menu's names; a narrow one puts them behind one button. */
+.titlebar-hamburger {
+  display: none !important;
+}
+
+@media (max-width: 640px) {
+  .titlebar-hamburger {
+    display: inline-flex !important;
+  }
+
+  .titlebar-menus {
+    display: none;
+  }
+}
+
 /* The middle of the bar: the open document's folder, centered; the space around it drags the window. */
 .titlebar-folder {
   display: flex;
@@ -2798,32 +2834,6 @@ body.resizing {
   border-right: 1px solid var(--border);
 }
 
-/* Status bar icon buttons: pane toggles and settings */
-
-.status-icon {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 22px;
-  padding: 0;
-  color: var(--muted);
-  background: none;
-  border: none;
-}
-
-.status-icon:hover {
-  color: var(--text);
-}
-
-.status-icon svg {
-  width: 14px;
-  height: 14px;
-}
-
-.status-end {
-  margin-left: auto;
-}
-
 /* Settings dialog */
 
 .font-picker {
@@ -2842,15 +2852,6 @@ body.resizing {
   min-width: 4em;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
-}
-
-.status-icon + .status-icon {
-  margin-left: -12px;
-}
-
-.status-icon[aria-pressed="true"] {
-  color: var(--accent);
-  background: none;
 }
 
 .settings input[type="range"] {
@@ -3235,6 +3236,15 @@ button.section-bar-title:hover {
 .section-tab[aria-selected='true'] {
   color: var(--text);
   border-bottom-color: var(--accent);
+}
+
+/* A tab being dragged lands where the line shows: before or after the one under the pointer. */
+.section-tab.drop-before {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.section-tab.drop-after {
+  box-shadow: inset -2px 0 0 var(--accent);
 }
 
 .section-doc-title {
@@ -3732,14 +3742,14 @@ h5.section-name, h6.section-name { font-size: 1em; color: var(--muted); }
   min-width: 0;
 }
 
-/* The layers table: name, kind, anchored, shown, delete; the titles over the same columns. */
+/* The layers table: name, kind, shown, delete; the titles over the same columns. */
 .layers-table {
   margin: 0 0 10px;
 }
 
 .layers-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 96px 76px 64px 30px;
+  grid-template-columns: minmax(0, 1fr) 96px 64px 30px;
   align-items: center;
   gap: 8px;
   margin-bottom: 6px;
@@ -3811,7 +3821,7 @@ h5.section-name, h6.section-name { font-size: 1em; color: var(--muted); }
   border-color: var(--danger, #b3412f);
 }
 
-/* Anchored, shown: an icon that is muted when off and takes the accent when on. */
+/* Shown: an icon that is muted when off and takes the accent when on. */
 .layers-toggle {
   display: inline-flex;
   align-items: center;

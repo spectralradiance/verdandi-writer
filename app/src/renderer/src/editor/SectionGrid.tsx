@@ -1,12 +1,12 @@
 import type { ChangeSet } from '@codemirror/state'
 import type { EditorView, KeyBinding } from '@codemirror/view'
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Ellipsis, Layers as LayersIcon, PanelRightClose, PanelRightOpen, Rows3, X } from 'lucide-react'
-import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { suggestEdits } from '../../../shared/diff'
 import { type Layer, layerLabel } from '../../../shared/layers'
 import type { LayerNames } from '../../../shared/notes'
-import { besideLayer, type DocumentView, layerShown, matchesFilter, placeLayer } from '../../../shared/views'
+import { besideLayer, type DocumentView, layerShown, matchesFilter, moveLayerTab, orderKinds, placeLayer } from '../../../shared/views'
 import { DropdownMenu, type MenuItem } from '../menu'
 import type { FindQuery } from './find'
 import { GalleryCell } from './GalleryCell'
@@ -174,8 +174,11 @@ export function SectionGrid({
   /** The section the right column shows: the open one, or the one closing until the column has slid shut. */
   const [panelId, setPanelId] = useState<number | null>(null)
   const openIdRef = useRef<number | null>(null)
-  /** The layers this view shows: a hidden one has no tab, beside a section or over the document. */
-  const shownKinds = useMemo(() => kinds.filter((kind) => kind === primary || !view.hiddenLayers.includes(kind)), [kinds, primary, view.hiddenLayers])
+  /** The layers this view shows, in the order of their tabs: a hidden one has no tab, beside a section or over the document. */
+  const shownKinds = useMemo(
+    () => orderKinds(view.layerOrder, kinds).filter((kind) => kind === primary || !view.hiddenLayers.includes(kind)),
+    [kinds, primary, view.hiddenLayers, view.layerOrder],
+  )
   const sideKinds = useMemo(() => shownKinds.filter((kind) => kind !== primary), [shownKinds, primary])
   /** The layer showing beside the open section: the tab chosen last. */
   const beside = besideLayer(view, sideKinds)
@@ -867,11 +870,63 @@ export function SectionGrid({
   const choosePrimary = (kind: CellKind) => changeView((current) => placeLayer(current, kind, { at: 'primary' }))
   /** Shows `kind` for the open section, and remembers it for the next one opened. */
   const chooseTab =(kind: CellKind) => changeView((current) => (current.beside === kind ? current : { ...current, beside: kind }))
-  /** Arrow keys, Home and End move between the panel's tabs, choosing each as they go (one tab stop). */
+  /** Moves `kind`'s tab before (or `after`) `target`'s, over the document and beside a section alike. */
+  const moveTab = (kind: CellKind, target: CellKind, after: boolean) => changeView((current) => moveLayerTab(current, kinds, kind, target, after))
+  /** The tab being dragged, and where it would land. */
+  const dragged = useRef<CellKind | null>(null)
+  const [dropAt, setDropAt] = useState<{ kind: CellKind; after: boolean } | null>(null)
+  /** A layer's tab can be dragged to another place among its tabs. */
+  const tabDrag = (kind: CellKind) => {
+    const side = (event: ReactDragEvent<HTMLElement>) => {
+      const box = event.currentTarget.getBoundingClientRect()
+      return event.clientX > box.left + box.width / 2
+    }
+    return {
+      draggable: true,
+      'data-kind': kind,
+      onDragStart: (event: ReactDragEvent<HTMLElement>) => {
+        dragged.current = kind
+        event.dataTransfer.effectAllowed = 'move'
+        event.dataTransfer.setData('text/plain', kindLabel(kind))
+      },
+      onDragOver: (event: ReactDragEvent<HTMLElement>) => {
+        if (dragged.current === null || dragged.current === kind) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = 'move'
+        const after = side(event)
+        setDropAt((current) => (current?.kind === kind && current.after === after ? current : { kind, after }))
+      },
+      onDragLeave: () => setDropAt((current) => (current?.kind === kind ? null : current)),
+      onDrop: (event: ReactDragEvent<HTMLElement>) => {
+        event.preventDefault()
+        if (dragged.current !== null && dragged.current !== kind) moveTab(dragged.current, kind, side(event))
+        dragged.current = null
+        setDropAt(null)
+      },
+      onDragEnd: () => {
+        dragged.current = null
+        setDropAt(null)
+      },
+    }
+  }
+  const dropClass = (kind: CellKind) => (dropAt?.kind === kind ? (dropAt.after ? ' drop-after' : ' drop-before') : '')
+  /**
+   * Arrow keys, Home and End move between the panel's tabs, choosing each as they go
+   * (one tab stop); with Ctrl and Shift, the arrows move the tab itself.
+   */
   const tabKeys = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
     const at = tabs.indexOf(document.activeElement as HTMLButtonElement)
     if (at < 0) return
+    if (event.ctrlKey && event.shiftKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      const next = tabs[at + (event.key === 'ArrowRight' ? 1 : -1)]
+      const kind = tabs[at].dataset.kind
+      if (next?.dataset.kind && kind) {
+        event.preventDefault()
+        moveTab(kind, next.dataset.kind, event.key === 'ArrowRight')
+      }
+      return
+    }
     const target = event.key === 'ArrowRight' ? (at + 1) % tabs.length
       : event.key === 'ArrowLeft' ? (at - 1 + tabs.length) % tabs.length
         : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1
@@ -963,9 +1018,9 @@ export function SectionGrid({
         </div>
         <div className="section-side-tabs section-main-tabs" role="tablist" aria-label="Focus layer: the one each section shows first" onKeyDown={tabKeys}>
           {shownKinds.map((kind) => (
-            <button key={kind} type="button" role="tab" className="section-tab"
+            <button key={kind} type="button" role="tab" className={`section-tab${dropClass(kind)}`} {...tabDrag(kind)}
               aria-selected={kind === primary} tabIndex={kind === primary ? 0 : -1}
-              title={`Each section’s ${kindLabel(kind).toLowerCase()} first`}
+              title={`Each section’s ${kindLabel(kind).toLowerCase()} first · drag to reorder`}
               onClick={() => choosePrimary(kind)}>
               {kindLabel(kind)}
             </button>
@@ -1064,7 +1119,7 @@ export function SectionGrid({
                 {sideKinds.map((kind) => {
                   const filled = panelFilled.includes(kind)
                   return (
-                    <button key={kind} type="button" role="tab" className={`section-tab${filled ? '' : ' empty'}`}
+                    <button key={kind} type="button" role="tab" className={`section-tab${filled ? '' : ' empty'}${dropClass(kind)}`} {...tabDrag(kind)}
                       aria-selected={kind === beside} tabIndex={kind === beside ? 0 : -1}
                       title={filled ? `This section’s ${kindLabel(kind).toLowerCase()}` : `Nothing in the ${kindLabel(kind).toLowerCase()} for this section yet`}
                       onClick={() => chooseTab(kind)}>

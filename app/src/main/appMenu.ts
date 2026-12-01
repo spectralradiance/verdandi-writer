@@ -17,8 +17,10 @@ export interface MenuActions {
  */
 export function buildAppMenu(actions: MenuActions): Menu {
   const command = (label: string, id: MenuCommand, accelerator?: string): MenuItemConstructorOptions => ({
-    label, accelerator, registerAccelerator: false, click: () => actions.command(id),
+    id, label, accelerator, registerAccelerator: false, click: () => actions.command(id),
   })
+  /** A switch the window turns on and off; it ticks the item to match (`setMenuState`). */
+  const toggle = (label: string, id: MenuCommand, accelerator?: string): MenuItemConstructorOptions => ({ ...command(label, id, accelerator), type: 'checkbox' })
   const template: MenuItemConstructorOptions[] = [
     {
       label: '&File',
@@ -51,8 +53,8 @@ export function buildAppMenu(actions: MenuActions): Menu {
         command('&Words', 'words', 'CmdOrCtrl+D'),
         command('&AI', 'ai', 'CmdOrCtrl+J'),
         { type: 'separator' },
-        command('&Live Preview', 'toggleLive', 'CmdOrCtrl+/'),
-        command('&Focus Mode', 'focus', 'F8'),
+        toggle('&Live Preview', 'toggleLive', 'CmdOrCtrl+/'),
+        toggle('&Focus Mode', 'focus', 'F8'),
         { type: 'separator' },
         { role: 'resetZoom' },
         { role: 'zoomIn' },
