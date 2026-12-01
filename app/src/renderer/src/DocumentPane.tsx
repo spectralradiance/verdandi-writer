@@ -18,7 +18,7 @@ import { errorMessage } from './target'
 import { ViewControls } from './ViewControls'
 import { FieldsDialog, FilterDialog, LayersDialog, SaveViewDialog } from './ViewDialogs'
 import { History, Volume2, X } from 'lucide-react'
-import { ReadAloud } from './ReadAloud'
+import { editorSource, type ReadingSource } from './readingSources'
 
 const AUTOSAVE_DELAY_MS = 1200
 const STATS_DELAY_MS = 400
@@ -100,6 +100,8 @@ export interface DocumentPaneHandle {
   layerNames(): string[] | null
   /** Opens the find box (Ctrl+F) on the box that last had the focus, with its selection to find. */
   openFind(): void
+  /** What reading aloud reads in this document: from the selection or cursor, or the top of the screen. */
+  speechSource(): ReadingSource
 }
 
 interface DocumentPaneProps {
@@ -123,6 +125,10 @@ interface DocumentPaneProps {
   keepAsFile?: boolean
   /** The one-file document `original` became the document folder `folder`. */
   onConverted?: (folder: string, original: string) => void
+  /** Whether this document is being read aloud. */
+  readingAloud?: boolean
+  /** Starts reading the document aloud from the given source, or stops (null). */
+  onReadAloud?: (source: ReadingSource | null) => void
 }
 
 /**
@@ -163,6 +169,7 @@ interface DiskState {
 export function DocumentPane({
   ref, path, live, focusMode, headerActions,
   onInfo, onHeadings, onSections, onDirtyChange, onFocus, onSelectWord, onClose, keepAsFile = false, onConverted,
+  readingAloud = false, onReadAloud,
 }: DocumentPaneProps) {
   const [loaded, setLoaded] = useState<{ document: TextDocument; generation: number } | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -175,9 +182,6 @@ export function DocumentPane({
   const [view, setView] = useState<DocumentView | null>(null)
   /** The find box, while it is open: what it started with, and a count of Ctrl+F presses to refocus it. */
   const [finding, setFinding] = useState<{ seed: string; key: number } | null>(null)
-  /** Reading the document aloud (the floating player is open). */
-  const [reading, setReading] = useState(false)
-  const speechEditor = useCallback(() => editor.current, [])
   const [savedViews, setSavedViews] = useState<SavedView[]>([])
   const [activeView, setActiveView] = useState<string | null>(null)
   const [dialog, setDialog] = useState<'save' | 'filter' | 'layers' | null>(null)
@@ -366,6 +370,7 @@ export function DocumentPane({
   }, [path])
 
   useImperativeHandle(ref, () => ({
+    speechSource: () => editorSource(editor),
     openFind: () => {
       const selected = editor.current?.getSelection() ?? ''
       // A selection on one line is what to look for; a longer one is left alone.
@@ -596,15 +601,14 @@ export function DocumentPane({
           />
         )}
         {loaded && mode !== 'convert' && (
-          <button type="button" className="icon-button read-aloud-button" aria-pressed={reading}
-            onClick={() => setReading((current) => !current)}
-            title={reading ? 'Stop reading aloud' : 'Read aloud from the cursor (or the top of the screen)'} aria-label="Read aloud">
+          <button type="button" className="icon-button read-aloud-button" aria-pressed={readingAloud}
+            onClick={() => onReadAloud?.(readingAloud ? null : editorSource(editor))}
+            title={readingAloud ? 'Stop reading aloud' : 'Read aloud from the selection or cursor, or the top of the screen (Ctrl+Shift+U)'} aria-label="Read aloud">
             <Volume2 size={14} aria-hidden="true" />
           </button>
         )}
         {headerActions}
       </header>
-      {reading && <ReadAloud editor={speechEditor} onClose={() => setReading(false)} />}
       {dialog === 'save' && view && (
         <SaveViewDialog
           taken={savedViews.map((saved) => saved.name)}

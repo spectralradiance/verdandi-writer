@@ -57,6 +57,8 @@ export interface MarkdownEditorHandle {
   sync(text: string): void
   /** The cursor's offset. */
   cursor(): number
+  /** Where the selection starts (the cursor's offset when nothing is selected). */
+  selectionStart(): number
   /** Puts the cursor at an offset, scrolls to it and focuses the editor. */
   focusAt(offset: number): void
   hasFocus(): boolean
@@ -70,10 +72,22 @@ export interface MarkdownEditorHandle {
   replaceEvery(query: FindQuery, replacement: string): number
   /** Highlights the sentence being read aloud and keeps it in view, or clears it (null). */
   markSpeech(range: { from: number; to: number } | null): void
-  /** The sections to read aloud (a section grid only): each one's text as shown, and where to start. */
-  speechRows?(): { rows: { id: number; text: string }[]; start: { id: number; offset: number } | null }
-  /** Highlights a sentence in a section (a section grid only), or clears it (null). */
-  markSpeechIn?(id: number | null, range: { from: number; to: number } | null): void
+  /**
+   * What to read aloud (a section grid only): one layer's text in each section in view, and
+   * where to start. `from` continues in that layer from that place; without it, reading
+   * starts at the selection in the focused layer if it is on screen, else at the top of the
+   * screen in the main layer.
+   */
+  speechRows?(from?: SpeechPlace | null): { kind: string; rows: { id: number; text: string }[]; start: { id: number; offset: number } | null }
+  /** Highlights a sentence in one layer of a section (a section grid only), or clears it (null). */
+  markSpeechIn?(place: { id: number; kind: string } | null, range: { from: number; to: number } | null): void
+}
+
+/** A place to read aloud from: an offset in one layer of a section. */
+export interface SpeechPlace {
+  id: number
+  kind: string
+  offset: number
 }
 
 export interface WordInContext {
@@ -208,6 +222,7 @@ export function MarkdownEditor({
       })
     },
     cursor: () => view.current?.state.selection.main.head ?? 0,
+    selectionStart: () => view.current?.state.selection.main.from ?? 0,
     focusAt: (offset) => {
       const editor = view.current
       if (!editor) return
