@@ -15,7 +15,7 @@ import { SectionGrid } from './editor/SectionGrid'
 import { FindBox } from './FindBox'
 import { HistoryDialog } from './HistoryDialog'
 import { errorMessage } from './target'
-import { InTitleBar } from './TitleBar'
+import { InChrome } from './TitleBar'
 import { ViewControls } from './ViewControls'
 import { FieldsDialog, FilterDialog, LayersDialog, SaveViewDialog } from './ViewDialogs'
 import { History, Volume2, X } from 'lucide-react'
@@ -566,18 +566,16 @@ export function DocumentPane({
         <FindBox key={finding.seed} seed={finding.seed} focusKey={finding.key} readOnly={mode === 'read'}
           target={() => editor.current} onClose={() => setFinding(null)} />
       )}
-      {/* The document's name and buttons live in the window's title bar. */}
-      <InTitleBar slot="title">
-        <div className="document-title" title={path}>
-          <span className="document-name">{fileName}</span>
-          <span className="document-folder">{folderName(dirname(path))}</span>
-          {!exists && <span className="document-new" title="Created when you start typing">new</span>}
-          <span className={`save-state save-${saveState}`} title={saveError ?? undefined}>
-            {exists || saveState !== 'saved' ? SAVE_LABEL[saveState] : ''}
-          </span>
-        </div>
-      </InTitleBar>
-      <InTitleBar slot="actions">
+      {/* The document's folder and buttons live in the title bar, its save state in the status bar, its name over its column (SectionGrid). */}
+      <InChrome slot="folder">
+        <span className="titlebar-folder-name" title={dirname(path)}>{folderName(dirname(path))}</span>
+      </InChrome>
+      <InChrome slot="status">
+        <span className={`save-state save-${saveState}`} title={saveError ?? undefined}>
+          {exists || saveState !== 'saved' ? SAVE_LABEL[saveState] : ''}
+        </span>
+      </InChrome>
+      <InChrome slot="actions">
         {exists && (
           <button type="button" className="tool-button history-button" onClick={() => setHistoryOpen(true)} title="History: earlier versions of this file" aria-label="History"><History size={16} strokeWidth={1.8} aria-hidden="true" /></button>
         )}
@@ -610,7 +608,7 @@ export function DocumentPane({
           </button>
         )}
         {headerActions}
-      </InTitleBar>
+      </InChrome>
       {dialog === 'save' && view && (
         <SaveViewDialog
           taken={savedViews.map((saved) => saved.name)}
@@ -724,6 +722,12 @@ export function DocumentPane({
           layers={loaded.document.layers ?? null}
           view={view}
           onViewChange={changeView}
+          heading={(
+            <div className="document-title" title={path}>
+              <span className="document-name">{fileName.replace(/\.[^.]+$/, '')}</span>
+              {!exists && <span className="document-new" title="Created when you start typing">new</span>}
+            </div>
+          )}
           fields={loaded.document.fields}
           onManageLayers={loaded.document.folder && mode === 'edit' ? () => setDialog('layers') : undefined}
           onEditFields={loaded.document.folder && mode === 'edit' ? (id, title) => setEditingFields({ id, title }) : undefined}

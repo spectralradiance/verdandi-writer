@@ -5,24 +5,31 @@ import { createPortal } from 'react-dom'
 import { TITLE_BAR_HEIGHT } from '../../shared/ipc'
 import { PaneIcon } from './icons'
 
-/** Where an open document puts its name and its buttons in the title bar. */
-export interface TitleBarSlots {
-  title: HTMLElement | null
+/**
+ * Where an open document puts things in the window's chrome: its folder in the
+ * middle of the title bar, its buttons at the bar's right, its save state at the
+ * status bar's right end.
+ */
+export interface ChromeSlots {
+  folder: HTMLElement | null
   actions: HTMLElement | null
+  status: HTMLElement | null
 }
 
-const SlotsContext = createContext<TitleBarSlots>({ title: null, actions: null })
-export const TitleBarSlotsProvider = SlotsContext.Provider
+export const NO_SLOTS: ChromeSlots = { folder: null, actions: null, status: null }
 
-/** Renders `children` into a slot of the title bar (nothing until the bar is there). */
-export function InTitleBar({ slot, children }: { slot: keyof TitleBarSlots; children: ReactNode }) {
+const SlotsContext = createContext<ChromeSlots>(NO_SLOTS)
+export const ChromeSlotsProvider = SlotsContext.Provider
+
+/** Renders `children` into a slot of the window's chrome (nothing until it is there). */
+export function InChrome({ slot, children }: { slot: keyof ChromeSlots; children: ReactNode }) {
   const target = useContext(SlotsContext)[slot]
   return target ? createPortal(children, target) : null
 }
 
 interface TitleBarProps {
-  /** Callback refs for the document's slots. */
-  titleSlot: (element: HTMLElement | null) => void
+  /** Callback refs for the document's folder and buttons. */
+  folderSlot: (element: HTMLElement | null) => void
   actionsSlot: (element: HTMLElement | null) => void
   /** The sidebar and the right panel; left out in focus mode. */
   panes: { left: boolean; right: boolean; onLeft: () => void; onRight: () => void } | null
@@ -33,11 +40,11 @@ const macOS = window.verdandi.window.platform === 'darwin'
 /**
  * The window's title bar, as in VS Code or Claude: the app menu behind one button
  * (macOS keeps its menu at the top of the screen), the sidebar's toggle, the open
- * document's name and save state in the middle, its buttons, and the right panel's
- * toggle. The empty parts drag the window; the system draws its window buttons over
+ * document's folder in the middle, its buttons, and the right panel's toggle. (The
+ * document's name is over its own column.) The empty parts drag the window; the system draws its window buttons over
  * the right end, and the bar keeps clear of them.
  */
-export function TitleBar({ titleSlot, actionsSlot, panes }: TitleBarProps) {
+export function TitleBar({ folderSlot, actionsSlot, panes }: TitleBarProps) {
   const bar = useRef<HTMLElement>(null)
 
   // The system's window buttons take the bar's colors, following the theme and palette.
@@ -82,7 +89,7 @@ export function TitleBar({ titleSlot, actionsSlot, panes }: TitleBarProps) {
           <PaneIcon side="left" open={panes.left} />
         </button>
       )}
-      <div className="titlebar-title" ref={titleSlot} />
+      <div className="titlebar-folder" ref={folderSlot} />
       <div className="titlebar-actions" ref={actionsSlot} />
       {panes && (
         <button type="button" className="titlebar-button" onClick={panes.onRight} aria-pressed={panes.right}
