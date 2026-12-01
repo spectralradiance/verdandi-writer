@@ -155,8 +155,8 @@ export function SectionGrid({
   /** Work for an editor that is not mounted yet (a hidden side being shown). */
   const pending = useRef(new Map<string, (handle: MarkdownEditorHandle) => void>())
   const active = useRef<{ id: number; kind: CellKind } | null>(null)
-  /** The section whose sentence is highlighted while reading aloud. */
-  const speaking = useRef<number | null>(null)
+  /** The section and layer whose sentence is highlighted while reading aloud. */
+  const speaking = useRef<{ id: number; kind: CellKind } | null>(null)
   /** While text is set from outside, editors report edits the model already has. */
   const applying = useRef(false)
   const resyncTimer = useRef<number | undefined>(undefined)
@@ -520,6 +520,26 @@ export function SectionGrid({
     return count
   }
 
+  /** An offset in the focused editor, as an offset in the whole file. */
+  function fileOffset(inCell: (handle: MarkdownEditorHandle) => number): number {
+    const current = active.current
+    const handle = current ? handles.current.get(cellKey(current.id, current.kind)) : undefined
+    const index = current ? rows.current.findIndex((row) => row.id === current.id) : -1
+    if (!current || !handle || index < 0) return 0
+    return joinSections(rows.current.slice(0, index)).length + (index > 0 ? 1 : 0) + toSectionOffset(rows.current[index].cells[current.kind], inCell(handle))
+  }
+
+  /**
+   * Whether a section's layer is on screen: its row, for the main layer; for another layer,
+   * whether its editor is showing (beside the open section, or under it on its page).
+   */
+  function cellOnScreen(id: number, kind: CellKind): boolean {
+    if (kind !== primary) return handles.current.has(cellKey(id, kind))
+    const box = grid.current?.getBoundingClientRect()
+    const rect = grid.current?.querySelector<HTMLElement>(`.section-main > .section-row[data-row="${id}"]`)?.getBoundingClientRect()
+    return box && rect ? rect.bottom > box.top && rect.top < box.bottom : false
+  }
+
   useImperativeHandle(ref, () => ({
     getText,
     focus: () => activeHandle()?.focus(),
@@ -560,13 +580,8 @@ export function SectionGrid({
     },
     pendingSuggestions: () => [...handles.current.values()].reduce((sum, handle) => sum + handle.pendingSuggestions(), 0),
     sync: (text) => resync(text),
-    cursor: () => {
-      const current = active.current
-      const handle = current ? handles.current.get(cellKey(current.id, current.kind)) : undefined
-      const index = current ? rows.current.findIndex((row) => row.id === current.id) : -1
-      if (!current || !handle || index < 0) return 0
-      return joinSections(rows.current.slice(0, index)).length + (index > 0 ? 1 : 0) + toSectionOffset(rows.current[index].cells[current.kind], handle.cursor())
-    },
+    cursor: () => fileOffset((handle) => handle.cursor()),
+    selectionStart: () => fileOffset((handle) => handle.selectionStart()),
     focusAt: (offset) => {
       let start = 0
       for (const row of rows.current) {
@@ -596,33 +611,29 @@ export function SectionGrid({
     replaceStep: (query, replacement) => finder()?.replaceStep(query, replacement) ?? { total: 0, current: 0, invalid: false },
     replaceEvery: (query, replacement) => finder()?.replaceEvery(query, replacement) ?? 0,
     markSpeech: (range) => activeHandle()?.markSpeech(range),
-    // Reading aloud: the sections in view (not collapsed ones), from the cursor if it is on
-    // screen in the focus layer, else from the section at the top of the screen.
-    speechRows: () => {
+    // Reading aloud: one layer of the sections in view (not collapsed ones), to the end. It
+    // starts at the selection (or cursor) in the focused layer if that is on screen, so any
+    // layer can be read, else at the section at the top of the screen in the main layer.
+    speechRows: (from) => {
       const list = rows.current.filter((row, index) => inView(row, index) && (pageMode || !view.collapsed.includes(row.key)))
-      const top = grid.current?.getBoundingClientRect().top ?? 0
-      const bottom = grid.current?.getBoundingClientRect().bottom ?? window.innerHeight
-      const element = (id: number) => grid.current?.querySelector<HTMLElement>(`.section-main > .section-row[data-row="${id}"]`)
-      const onScreen = (id: number) => {
-        const rect = element(id)?.getBoundingClientRect()
-        return rect ? rect.bottom > top && rect.top < bottom : false
-      }
-      let start: { id: number; offset: number } | null = null
+      const readable = (kind: CellKind) => kinds.includes(kind) && !gallery.includes(kind)
+      const text = (kind: CellKind) => list.map((row) => ({ id: row.id, text: row.cells[kind]?.text ?? '' }))
+      if (from && readable(from.kind)) return { kind: from.kind, rows: text(from.kind), start: { id: from.id, offset: from.offset } }
       const current = active.current
       const handle = current ? handles.current.get(cellKey(current.id, current.kind)) : undefined
-      if (current && handle && current.kind === primary && list.some((row) => row.id === current.id) && onScreen(current.id)) {
-        start = { id: current.id, offset: handle.cursor() }
-      } else {
-        const first = list.find((row) => onScreen(row.id))
-        if (first) start = { id: first.id, offset: 0 }
+      if (current && handle && readable(current.kind) && list.some((row) => row.id === current.id) && cellOnScreen(current.id, current.kind)) {
+        return { kind: current.kind, rows: text(current.kind), start: { id: current.id, offset: handle.selectionStart() } }
       }
-      return { rows: list.map((row) => ({ id: row.id, text: row.cells[primary]?.text ?? '' })), start }
+      const first = list.find((row) => cellOnScreen(row.id, primary))
+      return { kind: primary, rows: text(primary), start: first ? { id: first.id, offset: 0 } : null }
     },
-    markSpeechIn: (id, range) => {
+    markSpeechIn: (place, range) => {
       const previous = speaking.current
-      if (previous !== null && previous !== id) handles.current.get(cellKey(previous, primary))?.markSpeech(null)
-      speaking.current = id
-      if (id !== null) withCell(id, primary, (handle) => handle.markSpeech(range))
+      if (previous && (previous.id !== place?.id || previous.kind !== place.kind)) {
+        handles.current.get(cellKey(previous.id, previous.kind))?.markSpeech(null)
+      }
+      speaking.current = place
+      if (place) withCell(place.id, place.kind, (handle) => handle.markSpeech(range))
     },
   }))
 

@@ -1,6 +1,7 @@
 import { memo } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { READ_TEXT } from './readingSources'
 
 /**
  * A model's reply rendered as Markdown (GitHub-flavoured: tables, task lists, strikethrough).
@@ -12,7 +13,7 @@ import remarkGfm from 'remark-gfm'
  */
 export const AiMarkdown = memo(function AiMarkdown({ text }: { text: string }) {
   return (
-    <div className="ai-text ai-markdown">
+    <div className="ai-text ai-markdown" {...{ [READ_TEXT]: '' }}>
       <Markdown remarkPlugins={[remarkGfm]} components={COMPONENTS}>{text}</Markdown>
     </div>
   )

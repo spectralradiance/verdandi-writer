@@ -379,6 +379,7 @@ button[aria-pressed='true'] {
 /* Stage and document */
 
 .stage {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -2659,6 +2660,17 @@ button.primary {
 
 .read-aloud-voice {
   max-width: 160px;
+}
+
+.read-aloud-status {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* The sentence being read aloud in rendered text, such as the AI panel's replies */
+::highlight(verdandi-speech) {
+  background-color: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 /* Pane edges: drag to resize */

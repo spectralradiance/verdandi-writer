@@ -7,6 +7,8 @@ import type { SidecarStatus } from '../../shared/ipc'
 import { describeMetrics, measureText, type TextMetrics } from '../../shared/readability'
 import type { WordInContext } from './editor/MarkdownEditor'
 import { AiMarkdown } from './AiMarkdown'
+import { ReadAloudMenu } from './ReadAloud'
+import { READ_ROOT, type ReadingSource } from './readingSources'
 import { AiServerLine } from './AiServer'
 import type { AgentHost } from './agentTools'
 import { chatAttachment, type ChatAttachment } from './chatAttachment'
@@ -110,9 +112,11 @@ interface AiPanelProps {
   workspace: AiWorkspace
   status: SidecarStatus | null
   onOpenSettings: () => void
+  /** Reads rendered replies aloud (from the right-click menu). */
+  onReadAloud?: (source: ReadingSource) => void
 }
 
-export function AiPanel({ workspace, status, onOpenSettings }: AiPanelProps) {
+export function AiPanel({ workspace, status, onOpenSettings, onReadAloud }: AiPanelProps) {
   const providers = status?.health?.providers ?? []
   const [settings, setSettings] = useState<AiSettingsState | null>(null)
   const [profileId, setProfileId] = useState('')
@@ -290,7 +294,7 @@ export function AiPanel({ workspace, status, onOpenSettings }: AiPanelProps) {
       </div>
 
       {view === 'chat' ? (
-        <AiChat workspace={workspace} profileId={profileId} top={<>{serverLine}{modelField}</>} />
+        <AiChat workspace={workspace} profileId={profileId} top={<>{serverLine}{modelField}</>} onReadAloud={onReadAloud} />
       ) : (
         <div className="lexical-body">
           {serverLine}
@@ -320,7 +324,8 @@ export function AiPanel({ workspace, status, onOpenSettings }: AiPanelProps) {
           {message && <p className="lexical-message">{message}</p>}
 
           {run && (
-            <section className="ai-result">
+            <ReadAloudMenu onReadAloud={onReadAloud}>
+            <section className="ai-result" {...{ [READ_ROOT]: '' }}>
               <div className="ai-provenance">
                 {run.start ? provenance : running ? 'Starting…' : ''}
                 {running && <button type="button" className="link-button" onClick={() => void window.verdandi.ai.cancel(run.id)}>Cancel</button>}
@@ -357,6 +362,7 @@ export function AiPanel({ workspace, status, onOpenSettings }: AiPanelProps) {
                 <p className="lexical-hint">{run.usage.input ?? '?'} tokens in · {run.usage.output ?? '?'} out</p>
               )}
             </section>
+            </ReadAloudMenu>
           )}
         </div>
       )}
@@ -365,7 +371,7 @@ export function AiPanel({ workspace, status, onOpenSettings }: AiPanelProps) {
   )
 }
 
-function AiChat({ workspace, profileId, top }: { workspace: AiWorkspace; profileId: string; top: ReactNode }) {
+function AiChat({ workspace, profileId, top, onReadAloud }: { workspace: AiWorkspace; profileId: string; top: ReactNode; onReadAloud?: (source: ReadingSource) => void }) {
   const chat = useSyncExternalStore(chatStore.subscribe, chatStore.snapshot)
   const [draft, setDraft] = useState('')
   const [attach, setAttach] = useState(true)
@@ -397,7 +403,8 @@ function AiChat({ workspace, profileId, top }: { workspace: AiWorkspace; profile
 
   return (
     <div className="ai-chat">
-      <div className="ai-chat-log" ref={log}>
+      <ReadAloudMenu onReadAloud={onReadAloud}>
+      <div className="ai-chat-log" ref={log} {...{ [READ_ROOT]: '' }}>
         {top}
         <div className="ai-chat-bar">
           <button type="button" className="link-button" aria-expanded={showHistory} onClick={() => setShowHistory((shown) => !shown)}
@@ -443,6 +450,7 @@ function AiChat({ workspace, profileId, top }: { workspace: AiWorkspace; profile
           </div>
         ))}
       </div>
+      </ReadAloudMenu>
       <form className="ai-chat-composer" onSubmit={(event) => { event.preventDefault(); send() }}>
         <textarea
           value={draft}
