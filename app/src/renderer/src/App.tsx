@@ -17,7 +17,7 @@ import { type LexicalQuery, LexicalPanel } from './LexicalPanel'
 import { readPref, writePref } from './prefs'
 import { StatsDialog } from './StatsDialog'
 import { StatusBar } from './StatusBar'
-import { TitleBar, type TitleBarSlots, TitleBarSlotsProvider } from './TitleBar'
+import { type ChromeSlots, ChromeSlotsProvider, NO_SLOTS, TitleBar } from './TitleBar'
 import { type ActivePane, errorMessage, type OpenTarget, parseTarget, sameTarget } from './target'
 import { IconButton, ModeToggles } from './Toolbar'
 import { ReadAloud } from './ReadAloud'
@@ -508,10 +508,12 @@ export function App() {
   const outline = useOutline(target, docSections, reloadToken)
   const activeInfo = activePath ? infos[activePath] ?? null : null
   const mode = { live, focusMode, onToggleLive: toggleLive, onToggleFocus: toggleFocus }
-  /** The title bar's places for the open document's name and buttons. */
-  const [titleSlots, setTitleSlots] = useState<TitleBarSlots>({ title: null, actions: null })
-  const titleSlot = useCallback((title: HTMLElement | null) => setTitleSlots((current) => (current.title === title ? current : { ...current, title })), [])
-  const actionsSlot = useCallback((actions: HTMLElement | null) => setTitleSlots((current) => (current.actions === actions ? current : { ...current, actions })), [])
+  /** The places in the title bar and status bar for the open document's folder, buttons and save state. */
+  const [chromeSlots, setChromeSlots] = useState<ChromeSlots>(NO_SLOTS)
+  const slotRefs = useMemo(() => {
+    const refFor = (name: keyof ChromeSlots) => (element: HTMLElement | null) => setChromeSlots((current) => (current[name] === element ? current : { ...current, [name]: element }))
+    return { folder: refFor('folder'), actions: refFor('actions'), status: refFor('status') }
+  }, [])
   const shownDrawer = focusMode ? null : drawer
   /** The sidebar and right panel toggles, in the title bar; none in focus mode. */
   const paneToggles = focusMode ? null : {
@@ -582,7 +584,7 @@ export function App() {
   }
 
   return (
-    <TitleBarSlotsProvider value={titleSlots}>
+    <ChromeSlotsProvider value={chromeSlots}>
     <div
       className={`shell${focusMode ? ' shell-focus' : ''}`}
       style={focusMode ? undefined : {
@@ -591,7 +593,7 @@ export function App() {
         gridTemplateColumns: 'var(--left-pane) minmax(0, 1fr) var(--right-pane)',
       } as CSSProperties}
     >
-      <TitleBar titleSlot={titleSlot} actionsSlot={actionsSlot} panes={paneToggles} />
+      <TitleBar folderSlot={slotRefs.folder} actionsSlot={slotRefs.actions} panes={paneToggles} />
       {!focusMode && (
         <WorkspaceTree
           roots={workspace.roots}
@@ -718,6 +720,7 @@ export function App() {
       <StatusBar
         documentInfo={activeInfo}
         todayWords={todayWords}
+        statusSlot={slotRefs.status}
         onSettings={() => setAppSettingsOpen(true)}
       />
       {converted && (
@@ -753,6 +756,6 @@ export function App() {
         />
       )}
     </div>
-    </TitleBarSlotsProvider>
+    </ChromeSlotsProvider>
   )
 }

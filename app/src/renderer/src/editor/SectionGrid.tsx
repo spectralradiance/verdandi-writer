@@ -1,7 +1,7 @@
 import type { ChangeSet } from '@codemirror/state'
 import type { EditorView, KeyBinding } from '@codemirror/view'
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Ellipsis, Layers as LayersIcon, PanelRightClose, PanelRightOpen, Rows3, X } from 'lucide-react'
-import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { suggestEdits } from '../../../shared/diff'
 import { type Layer, layerLabel } from '../../../shared/layers'
@@ -71,6 +71,8 @@ export interface SectionGridProps {
   initialText: string
   /** The document's title (its file name), shown above the first section. */
   title: string
+  /** The document's name and save state, over the left column (else its title). */
+  heading?: ReactNode
   /** A document folder's layers; null for a one-file document, whose only layer is its notes. */
   layers: readonly Layer[] | null
   /** Which layers show, and which sections. */
@@ -128,7 +130,7 @@ function makeRow(
 }
 
 export function SectionGrid({
-  ref, path, initialText, title, layers, view, onViewChange, fields, live, focusMode, readOnly = false,
+  ref, path, initialText, title, heading, layers, view, onViewChange, fields, live, focusMode, readOnly = false,
   onDocChanged, onSave, onBlur, onFocus, onSelectWord, onManageLayers, onEditFields,
 }: SectionGridProps) {
   // The layers are fixed for the grid's life: changing them reloads the document.
@@ -884,6 +886,17 @@ export function SectionGrid({
     return sideKinds.filter((kind) => filled.includes(kind))
   }
   const open = openId !== null && !pageMode && meta.rows.some((rowMeta) => rowMeta.id === openId)
+  /** Opens the layers column on the section being read (or the first one in view), or closes it. */
+  const toggleSide = () => {
+    if (open) {
+      showLayers(null)
+      return
+    }
+    const target = meta.rows.find((rowMeta, index) => visible[index] && rowMeta.key === reading)
+      ?? meta.rows.find((rowMeta, index) => visible[index] && rowMeta.title !== null)
+      ?? meta.rows.find((_, index) => visible[index])
+    if (target) showLayers(target.id)
+  }
   const panelRow = meta.rows.find((rowMeta) => rowMeta.id === panelId) ?? null
   const panelFilled = panelRow ? filledOf(panelRow) : []
   /** A section's heading level: its `level` field (a document folder's), else its heading's in the text, else 2. */
@@ -931,6 +944,23 @@ export function SectionGrid({
         }}>
       <div className="section-main">
       <div className="section-bar" ref={bar}>
+        {/* As the right column has its section's name over its tabs, this one has the document's. */}
+        <div className="section-side-head section-main-head">
+          <div className="section-side-name section-main-name">{heading ?? title}</div>
+          {!pageMode && sideKinds.length > 0 && (
+            <button type="button" className="icon-button section-head-button" onClick={toggleSide} aria-pressed={open}
+              aria-label={open ? 'Close the layers column' : 'Open the layers column'}
+              title={open ? 'Close the layers column' : 'Open the layers of the section you are reading, in a column on the right (Ctrl+Alt+N from a section)'}>
+              {open ? <PanelRightClose size={15} aria-hidden="true" /> : <PanelRightOpen size={15} aria-hidden="true" />}
+            </button>
+          )}
+          {onManageLayers && !readOnly && (
+            <button type="button" className="icon-button section-head-button" onClick={onManageLayers}
+              aria-label="Manage layers" title="Layers: add, rename, delete, or hide them in this view">
+              <LayersIcon size={15} aria-hidden="true" />
+            </button>
+          )}
+        </div>
         <div className="section-side-tabs section-main-tabs" role="tablist" aria-label="Focus layer: the one each section shows first" onKeyDown={tabKeys}>
           {shownKinds.map((kind) => (
             <button key={kind} type="button" role="tab" className="section-tab"
@@ -940,12 +970,6 @@ export function SectionGrid({
               {kindLabel(kind)}
             </button>
           ))}
-          {onManageLayers && !readOnly && (
-            <button type="button" className="icon-button section-tabs-manage" onClick={onManageLayers}
-              aria-label="Manage layers" title="Add, rename or delete this document’s layers">
-              <LayersIcon size={13} aria-hidden="true" />
-            </button>
-          )}
         </div>
         {showBar && (
           <div className="section-bar-reading">

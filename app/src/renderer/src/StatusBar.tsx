@@ -8,6 +8,8 @@ interface StatusBarProps {
   /** Net words written today across all files. */
   todayWords?: number | null
   onSettings: () => void
+  /** Callback ref for the open document's save state, at the right end. */
+  statusSlot: (element: HTMLElement | null) => void
 }
 
 /** How long `words` take to read, at 238 words a minute: `4 min`, `2 h 5 min`. */
@@ -19,7 +21,7 @@ export function readingTime(words: number): string {
   return rest ? `${hours} h ${rest} min read` : `${hours} h read`
 }
 
-export function StatusBar({ documentInfo, todayWords, onSettings }: StatusBarProps) {
+export function StatusBar({ documentInfo, todayWords, onSettings, statusSlot }: StatusBarProps) {
   return (
     <footer className="statusbar">
       <button type="button" className="status-icon" onClick={onSettings} title="Settings: appearance and export (Ctrl+,)" aria-label="Settings">
@@ -48,6 +50,7 @@ export function StatusBar({ documentInfo, todayWords, onSettings }: StatusBarPro
           </span>
         </span>
       )}
+      <span className="status-save" ref={statusSlot} />
     </footer>
   )
 }

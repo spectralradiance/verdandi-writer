@@ -276,8 +276,8 @@ button[aria-pressed='true'] {
   color: var(--accent);
 }
 
-/* The document's name, in the middle; it gives way first when the window narrows. */
-.titlebar-title {
+/* The middle of the bar: the open document's folder, centered; the space around it drags the window. */
+.titlebar-folder {
   display: flex;
   flex: 1;
   justify-content: center;
@@ -285,15 +285,12 @@ button[aria-pressed='true'] {
   padding: 0 12px;
 }
 
-.titlebar-title .document-title {
-  flex: 0 1 auto;
-  align-items: baseline;
-  gap: 8px;
-}
-
-.titlebar-title .document-name {
-  color: var(--text);
-  font-weight: 600;
+.titlebar-folder-name {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .titlebar-actions {
@@ -657,11 +654,6 @@ button[aria-pressed='true'] {
   border-radius: 8px;
 }
 
-.document-folder {
-  color: var(--muted);
-  font-size: 12px;
-}
-
 .save-state {
   color: var(--muted);
   font-size: 12px;
@@ -740,6 +732,15 @@ button[aria-pressed='true'] {
   display: flex;
   gap: 14px;
   margin-left: auto;
+}
+
+/* The open document's save state, at the right end. */
+.status-save {
+  margin-left: auto;
+}
+
+.status-document + .status-save {
+  margin-left: 0;
 }
 
 .status-error {
@@ -3022,11 +3023,36 @@ button.section-bar-title:hover {
   min-height: var(--tab-row);
 }
 
-/* After the document's layer tabs: add, rename or delete layers. */
-.section-tabs-manage {
-  align-self: center;
-  margin-left: 4px;
+/* By the document's name: the layers column, and managing the layers. */
+.section-head-button {
+  flex: none;
   color: var(--muted);
+}
+
+.section-head-button[aria-pressed='true'] {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+/* The document's name over the left column: its folder and save state smaller beside it. */
+.section-main-name .document-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.section-main-name .document-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.section-main-name .document-new {
+  flex: none;
+  align-self: center;
+  font-family: var(--font-ui);
+  font-weight: normal;
 }
 
 /* A layer with nothing in it for this section. */
@@ -3130,11 +3156,15 @@ button.section-bar-title:hover {
   }
 }
 
+/* The heads over the two columns (the document's name, the open section's): one
+   height, so the tabs under them start level, and as tall as the panels' tab rows. */
 .section-side-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 6px 0 24px;
+  gap: 4px;
+  box-sizing: border-box;
+  height: var(--tab-row, 36px);
+  padding: 0 6px 0 24px;
 }
 
 .section-side-name {
@@ -3144,7 +3174,8 @@ button.section-bar-title:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-serif);
-  font-size: 1.05em;
+  /* In px: the document's head is inside the bar's smaller UI text, the section's is not. */
+  font-size: 15px;
   font-weight: 600;
   color: var(--text);
 }
@@ -3591,15 +3622,6 @@ h5.section-name, h6.section-name { font-size: 1em; color: var(--muted); }
 /* Narrow (a phone, or a squeezed window): one column, the secondary side under the
    primary one, at most as tall as the primary text. */
 @container section-grid (max-width: 720px) {
-  .section-bar {
-    display: flex;
-    flex-wrap: wrap;
-  }
-
-  .section-bar-reading {
-    flex: 1 1 auto;
-  }
-
   .section-row,
   .section-row.secondary-hidden {
     grid-template-columns: minmax(0, 1fr);
@@ -3679,14 +3701,6 @@ h5.section-name, h6.section-name { font-size: 1em; color: var(--muted); }
 }
 
 /* The bar in one column: the section's name, then each column's tabs, wrapping. */
-.layout-stacked .section-bar {
-  display: flex;
-  flex-wrap: wrap;
-}
-
-.layout-stacked .section-bar-reading {
-  flex: 1 1 auto;
-}
 
 
 /* A view filtered or with sections hidden: the Views button says so. */
