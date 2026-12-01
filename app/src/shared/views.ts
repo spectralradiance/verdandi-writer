@@ -48,6 +48,8 @@ export interface DocumentView {
   hidden: string[]
   /** Layers left out of this view: no tab over the document or beside an open section (their text stays). Never the primary one. */
   hiddenLayers: ViewKind[]
+  /** The order of the layers' tabs, as dragged (`output` among them); a layer not in it comes after, in the document's order. */
+  layerOrder: ViewKind[]
   /** Sections shown as their name only. */
   collapsed: string[]
   /** Only sections whose fields match every entry (`status: draft`, `tags: act-1`). */
@@ -78,6 +80,7 @@ export function defaultView(layers: readonly string[]): DocumentView {
     page: null,
     hidden: [],
     hiddenLayers: [],
+    layerOrder: [],
     collapsed: [],
     filter: {},
   }
@@ -136,6 +139,7 @@ export function normalizeView(value: unknown, layers: readonly string[]): Docume
     page: typeof raw.page === 'string' && raw.page ? raw.page : null,
     hidden: [...new Set(strings(raw.hidden))],
     hiddenLayers: [...new Set(strings(raw.hiddenLayers))].filter((kind) => kinds.includes(kind) && kind !== primary),
+    layerOrder: [...new Set(strings(raw.layerOrder))].filter((kind) => kinds.includes(kind)),
     collapsed: [...new Set(strings(raw.collapsed))],
     filter,
   }
@@ -237,10 +241,24 @@ export function setLayerShown(view: DocumentView, kind: ViewKind, shown: boolean
   return { ...view, hiddenLayers: shown ? view.hiddenLayers.filter((item) => item !== kind) : [...view.hiddenLayers, kind] }
 }
 
+/** `kinds` in the order of the view's tabs: those it has dragged into place first, the rest after in their own order. */
+export function orderKinds<T extends ViewKind>(order: readonly ViewKind[], kinds: readonly T[]): T[] {
+  const placed = order.filter((kind): kind is T => (kinds as readonly ViewKind[]).includes(kind))
+  return [...placed, ...kinds.filter((kind) => !placed.includes(kind))]
+}
+
+/** A view with `kind`'s tab moved just before (or `after`) `target`'s, among all of `kinds`. */
+export function moveLayerTab(view: DocumentView, kinds: readonly ViewKind[], kind: ViewKind, target: ViewKind, after = false): DocumentView {
+  if (kind === target || !kinds.includes(kind) || !kinds.includes(target)) return view
+  const order = orderKinds(view.layerOrder, kinds).filter((item) => item !== kind)
+  order.splice(order.indexOf(target) + (after ? 1 : 0), 0, kind)
+  return order.every((item, at) => item === view.layerOrder[at]) && order.length === view.layerOrder.length ? view : { ...view, layerOrder: order }
+}
+
 /** A view with a layer renamed (`to` a name) or removed (`to` null). */
 export function renameInView(view: DocumentView, from: ViewKind, to: ViewKind | null): DocumentView {
   if (to === null) {
-    const rest = { ...view, hiddenLayers: view.hiddenLayers.filter((kind) => kind !== from) }
+    const rest = { ...view, hiddenLayers: view.hiddenLayers.filter((kind) => kind !== from), layerOrder: view.layerOrder.filter((kind) => kind !== from) }
     if (view.primary === from) return dropEmpty(without({ ...rest, primary: 'output' }, 'output'))
     return dropEmpty(without(rest, from))
   }
@@ -248,6 +266,7 @@ export function renameInView(view: DocumentView, from: ViewKind, to: ViewKind | 
   return {
     ...view,
     hiddenLayers: view.hiddenLayers.map(map),
+    layerOrder: view.layerOrder.map(map),
     primary: map(view.primary),
     under: view.under.map(map),
     columns: view.columns.map((column) => ({ ...column, layers: column.layers.map(map), active: column.active === null ? null : map(column.active) })),
@@ -288,7 +307,7 @@ export function sameView(a: DocumentView, b: DocumentView): boolean {
   // Which tab is showing and whether the side is put away are left out: they change in passing.
   const canonical = (view: DocumentView) => JSON.stringify([
     view.primary, view.under, view.columns.map((column) => [column.layers, column.mode, column.width]), view.primaryWidth,
-    view.layout, view.page, [...view.hidden].sort(), [...view.hiddenLayers].sort(), [...view.collapsed].sort(),
+    view.layout, view.page, [...view.hidden].sort(), [...view.hiddenLayers].sort(), view.layerOrder, [...view.collapsed].sort(),
     Object.entries(view.filter).sort(([x], [y]) => x.localeCompare(y)),
   ])
   return canonical(a) === canonical(b)
@@ -368,6 +387,7 @@ export function writeViews(views: readonly SavedView[]): string {
     if (view.page) entry.page = view.page
     if (view.hidden.length) entry.hidden = view.hidden
     if (view.hiddenLayers.length) entry.hiddenLayers = view.hiddenLayers
+    if (view.layerOrder.length) entry.layerOrder = view.layerOrder
     if (view.collapsed.length) entry.collapsed = view.collapsed
     if (Object.keys(view.filter).length) entry.filter = view.filter
     return entry

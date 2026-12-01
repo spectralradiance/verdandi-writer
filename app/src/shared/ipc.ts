@@ -95,6 +95,9 @@ export interface TitleBarColors {
 
 export type MenuCommand = 'settings' | 'toggleSidebar' | 'search' | 'words' | 'ai' | 'toggleLive' | 'focus'
 
+/** The menu items that are switches, and whether each is on. */
+export type MenuState = Partial<Record<'toggleLive' | 'focus', boolean>>
+
 export interface WorkspaceState {
   roots: string[]
   /** A document Verdandi was asked to open (named when it was started), once. */
@@ -352,8 +355,16 @@ export interface VerdandiApi {
   window: {
     /** `process.platform`: macOS keeps its menu at the top of the screen and its window buttons on the left. */
     platform: string
-    /** Opens the app menu (File, Edit, View) at a point in the page, under the title bar's menu button. */
-    showMenu(x: number, y: number): void
+    /** The app menu's top-level names (`&File`, `&Edit`, `&View`), for the title bar. */
+    menuNames(): Promise<string[]>
+    /**
+     * Opens the app menu at a point in the page: the whole of it (under the narrow
+     * window's menu button), or the one at `index` of `menuNames` (under its name).
+     * Settles when the menu closes.
+     */
+    showMenu(x: number, y: number, index?: number): Promise<void>
+    /** Ticks the View menu's switches to match the window. */
+    setMenuState(state: MenuState): void
     /** Colors the system's window buttons to match the title bar (Windows and Linux). */
     setTitleBarColors(colors: TitleBarColors): void
   }
@@ -519,6 +530,8 @@ export const IPC = {
   workspaceChanged: 'workspace:changed',
   menuCommand: 'menu:command',
   windowMenu: 'window:menu',
+  windowMenuNames: 'window:menu-names',
+  windowMenuState: 'window:menu-state',
   windowTitleBar: 'window:title-bar',
   foldersCreate: 'folders:create',
   foldersRename: 'folders:rename',

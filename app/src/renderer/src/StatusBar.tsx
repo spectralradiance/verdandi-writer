@@ -1,13 +1,11 @@
 import { layerLabel } from '../../shared/layers'
 import { encodingLabel, lineEndingLabel } from '../../shared/text'
 import type { DocumentInfo } from './DocumentPane'
-import { GearIcon } from './icons'
 
 interface StatusBarProps {
   documentInfo: DocumentInfo | null
   /** Net words written today across all files. */
   todayWords?: number | null
-  onSettings: () => void
   /** Callback ref for the open document's save state, at the right end. */
   statusSlot: (element: HTMLElement | null) => void
 }
@@ -21,12 +19,9 @@ export function readingTime(words: number): string {
   return rest ? `${hours} h ${rest} min read` : `${hours} h read`
 }
 
-export function StatusBar({ documentInfo, todayWords, onSettings, statusSlot }: StatusBarProps) {
+export function StatusBar({ documentInfo, todayWords, statusSlot }: StatusBarProps) {
   return (
     <footer className="statusbar">
-      <button type="button" className="status-icon" onClick={onSettings} title="Settings: appearance and export (Ctrl+,)" aria-label="Settings">
-        <GearIcon />
-      </button>
       {todayWords !== undefined && todayWords !== null && todayWords !== 0 && (
         <span className="status-item status-today" title="Net words written today, all files">
           Today {todayWords > 0 ? '+' : ''}{todayWords.toLocaleString()}

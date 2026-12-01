@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { defaultView, fieldValues, foldColumns, layerShown, matchesFilter, normalizeView, parseViews, placeLayer, placeOf, renameInView, sameView, setLayerShown, showLayer, sideShowing, type ViewColumn, writeViews } from './views'
+import { defaultView, fieldValues, foldColumns, layerShown, matchesFilter, moveLayerTab, normalizeView, orderKinds, parseViews, placeLayer, placeOf, renameInView, sameView, setLayerShown, showLayer, sideShowing, type ViewColumn, writeViews } from './views'
 
 describe('views', () => {
   it('normalizes a stored view against the document’s layers', () => {
     expect(normalizeView({ primary: 'gone', layout: 'stacked', hidden: ['a'], columns: [{ layers: ['notes', 'notes', 'x'] }] }, ['notes'])).toEqual({
       primary: 'output', under: [], columns: [{ layers: ['notes'], mode: 'tabs', active: 'notes', width: 1 }], sideHidden: false, beside: 'notes', primaryWidth: 1,
-      layout: 'stacked', page: null, hidden: ['a'], hiddenLayers: [], collapsed: [], filter: {},
+      layout: 'stacked', page: null, hidden: ['a'], hiddenLayers: [], layerOrder: [], collapsed: [], filter: {},
     })
     // Each layer in one place at most; at most two columns; empty ones dropped.
     const view = normalizeView({
@@ -39,6 +39,27 @@ describe('views', () => {
     // Saved with a view, and read back.
     const [saved] = parseViews(writeViews([{ ...hidden, name: 'Quiet' }]), ['notes', 'outline'])
     expect(saved.hiddenLayers).toEqual(['outline'])
+  })
+
+  it('orders the layers’ tabs as dragged', () => {
+    const kinds = ['output', 'notes', 'outline', 'research']
+    const base = normalizeView(null, ['notes', 'outline', 'research'])
+    expect(orderKinds(base.layerOrder, kinds)).toEqual(kinds)
+    const moved = moveLayerTab(base, kinds, 'research', 'output')
+    expect(orderKinds(moved.layerOrder, kinds)).toEqual(['research', 'output', 'notes', 'outline'])
+    expect(orderKinds(moveLayerTab(moved, kinds, 'output', 'outline', true).layerOrder, kinds)).toEqual(['research', 'notes', 'outline', 'output'])
+    // Onto itself, or where it already is: the same view.
+    expect(moveLayerTab(moved, kinds, 'notes', 'notes')).toBe(moved)
+    expect(moveLayerTab(moved, kinds, 'research', 'output')).toBe(moved)
+    expect(sameView(base, moved)).toBe(false)
+    // A layer added later comes after the ordered ones; one gone is skipped.
+    expect(orderKinds(['outline', 'gone'], [...kinds, 'images'])).toEqual(['outline', 'output', 'notes', 'research', 'images'])
+    // Renamed or deleted with the layer; stored with the view and read back.
+    expect(renameInView(moved, 'research', 'sources').layerOrder[0]).toBe('sources')
+    expect(renameInView(moved, 'research', null).layerOrder).not.toContain('research')
+    const [saved] = parseViews(writeViews([{ ...moved, name: 'Sources first' }]), ['notes', 'outline', 'research'])
+    expect(saved.layerOrder).toEqual(['research', 'output', 'notes', 'outline'])
+    expect(normalizeView({ layerOrder: ['gone', 'notes', 'notes'] }, ['notes']).layerOrder).toEqual(['notes'])
   })
 
   it('reads views saved before columns', () => {

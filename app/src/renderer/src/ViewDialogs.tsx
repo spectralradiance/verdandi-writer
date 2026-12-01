@@ -1,4 +1,4 @@
-import { Anchor, Eye, EyeOff, Info, Trash2, X } from 'lucide-react'
+import { Eye, EyeOff, Info, Trash2, X } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 
 import { type FieldChange, fieldText, isOwnField, type Layer, type LayerChange, type LayerKind, layerNameError, parseFieldText } from '../../shared/layers'
@@ -110,10 +110,6 @@ const LAYER_COLUMNS: { title: string; info: string }[] = [
     info: 'Every section has the same layers. In the files each is a callout, such as > [!notes]; an empty one is not written. Rename a layer here and press Enter.',
   },
   { title: 'Kind', info: 'Prose is paragraphs. List is an outline of points, read as one outline of the document when it comes first. Gallery is images.' },
-  {
-    title: 'Anchored',
-    info: 'An anchored layer’s blocks sit right after the paragraph they belong to, rather than at the end of the section. A document folder keeps each layer in a file of its own, so its layers aren’t anchored for now.',
-  },
   { title: 'Shown', info: 'Whether the layer has a tab, over the document and beside an open section, in this view. Hiding a layer keeps what is written in it.' },
 ]
 
@@ -127,7 +123,7 @@ function ColumnTitle({ title, info }: { title: string; info: string }) {
   )
 }
 
-/** An icon that is on or off (anchored, shown). */
+/** An icon that is on or off (shown). */
 function IconToggle({ on, onChange, disabled, label, title, icon, offIcon }: {
   on: boolean
   onChange: (on: boolean) => void
@@ -190,7 +186,6 @@ export function LayersDialog({ layers, view, onViewChange, busy, error, onChange
             <div className="layers-row layers-row-fixed" role="row">
               <span className="layers-name" role="cell" title="The section’s own text: always there, and not a callout">Text</span>
               <span className="layers-fixed" role="cell">Prose</span>
-              <span role="cell" />
               <span role="cell">{shownToggle('output', 'Text')}</span>
               <span role="cell" />
             </div>
@@ -216,13 +211,6 @@ export function LayersDialog({ layers, view, onViewChange, busy, error, onChange
                       onChange={(event) => onChange({ change: layer.name, kind: event.target.value as LayerKind }, `Changed the ${layer.name} layer`)}>
                       {KINDS.map((option) => <option key={option.kind} value={option.kind}>{option.label}</option>)}
                     </select>
-                  </span>
-                  <span role="cell">
-                    {/* A document folder's layer is a file of its own: the main process doesn't anchor it (yet). */}
-                    <IconToggle on={layer.anchored} disabled icon={<Anchor size={15} aria-hidden="true" />}
-                      label={`Anchor the ${layer.name} layer`}
-                      title={`Not anchored: the ${layer.name} is a file of its own in this document folder, so its blocks can’t sit after a paragraph yet`}
-                      onChange={(anchored) => onChange({ change: layer.name, anchored }, `Changed the ${layer.name} layer`)} />
                   </span>
                   <span role="cell">{shownToggle(layer.name, layer.name)}</span>
                   <span role="cell">

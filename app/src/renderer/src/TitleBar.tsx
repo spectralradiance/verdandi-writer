@@ -1,5 +1,5 @@
 import { Menu } from 'lucide-react'
-import { createContext, type ReactNode, useContext, useEffect, useRef } from 'react'
+import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { TITLE_BAR_HEIGHT } from '../../shared/ipc'
@@ -37,15 +37,60 @@ interface TitleBarProps {
 
 const macOS = window.verdandi.window.platform === 'darwin'
 
+/** A menu's name without its `&`, and the letter after it (Alt and that letter opens it). */
+const menuLabel = (name: string) => name.replace(/&(.)/g, '$1')
+const mnemonic = (name: string) => /&([^&])/.exec(name)?.[1]?.toLowerCase() ?? null
+
 /**
- * The window's title bar, as in VS Code or Claude: the app menu behind one button
- * (macOS keeps its menu at the top of the screen), the sidebar's toggle, the open
- * document's folder in the middle, its buttons, and the right panel's toggle. (The
- * document's name is over its own column.) The empty parts drag the window; the system draws its window buttons over
+ * The window's title bar, as in VS Code or Claude: the app menu's names (File, Edit,
+ * View; in a narrow window, one menu button; macOS keeps its menu at the top of the
+ * screen), the sidebar's toggle, the open document's folder in the middle, its
+ * buttons, and the right panel's toggle. (The document's name is over its own
+ * column.) The empty parts drag the window; the system draws its window buttons over
  * the right end, and the bar keeps clear of them.
  */
 export function TitleBar({ folderSlot, actionsSlot, panes }: TitleBarProps) {
   const bar = useRef<HTMLElement>(null)
+  const [menus, setMenus] = useState<string[]>([])
+  /** The menu open now: its index, `all` for the narrow window's whole menu. */
+  const [openMenu, setOpenMenu] = useState<number | 'all' | null>(null)
+  const menuButtons = useRef<(HTMLButtonElement | null)[]>([])
+
+  useEffect(() => {
+    if (macOS) return
+    let live = true
+    window.verdandi.window.menuNames().then((names) => live && setMenus(names)).catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [])
+
+  /** Opens a menu under the button for it, and marks the button until it closes. */
+  const showMenu = (button: HTMLElement, index: number | 'all') => {
+    const box = button.getBoundingClientRect()
+    setOpenMenu(index)
+    window.verdandi.window.showMenu(box.left, box.bottom + 2, index === 'all' ? undefined : index)
+      .catch(() => undefined)
+      .finally(() => setOpenMenu(null))
+  }
+
+  // Alt and a menu's letter opens it, as with the system's menu bar.
+  useEffect(() => {
+    if (macOS || menus.length === 0) return
+    const letters = menus.map(mnemonic)
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat) return
+      const index = letters.indexOf(event.key.toLowerCase())
+      const button = menuButtons.current[index]
+      if (index < 0 || !button) return
+      event.preventDefault()
+      // In a narrow window the names are put away: the menu opens under the menu button.
+      const shown = button.offsetParent !== null
+      showMenu(shown ? button : bar.current?.querySelector<HTMLElement>('.titlebar-hamburger') ?? button, index)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [menus])
 
   // The system's window buttons take the bar's colors, following the theme and palette.
   useEffect(() => {
@@ -75,13 +120,24 @@ export function TitleBar({ folderSlot, actionsSlot, panes }: TitleBarProps) {
   return (
     <header ref={bar} className={`titlebar${macOS ? ' titlebar-mac' : ''}`} style={{ height: TITLE_BAR_HEIGHT }}>
       {!macOS && (
-        <button type="button" className="titlebar-button" aria-label="Menu" title="Menu: File, Edit, View"
-          onClick={(event) => {
-            const box = event.currentTarget.getBoundingClientRect()
-            window.verdandi.window.showMenu(box.left, box.bottom + 2)
-          }}>
+        <button type="button" className="titlebar-button titlebar-hamburger" aria-label="Menu" title={`Menu: ${menus.map(menuLabel).join(', ')}`}
+          aria-haspopup="menu" aria-expanded={openMenu === 'all'}
+          onClick={(event) => showMenu(event.currentTarget, 'all')}>
           <Menu size={16} strokeWidth={1.8} aria-hidden="true" />
         </button>
+      )}
+      {menus.length > 0 && (
+        <nav className="titlebar-menus" aria-label="Menu">
+          {menus.map((name, index) => (
+            <button key={name} type="button" className="titlebar-menu" aria-haspopup="menu" aria-expanded={openMenu === index}
+              ref={(element) => {
+                menuButtons.current[index] = element
+              }}
+              onClick={(event) => showMenu(event.currentTarget, index)}>
+              {menuLabel(name)}
+            </button>
+          ))}
+        </nav>
       )}
       {panes && (
         <button type="button" className="titlebar-button" onClick={panes.onLeft} aria-pressed={panes.left}
