@@ -19,6 +19,8 @@ import { StatsDialog } from './StatsDialog'
 import { StatusBar } from './StatusBar'
 import { type ActivePane, errorMessage, type OpenTarget, parseTarget, sameTarget } from './target'
 import { IconButton, ModeToggles } from './Toolbar'
+import { ReadAloud } from './ReadAloud'
+import { type ReadingSource, selectionSource } from './readingSources'
 import { SearchPanel } from './SearchPanel'
 import { ResizeHandle } from './ResizeHandle'
 import { SettingsDialog } from './SettingsDialog'
@@ -99,6 +101,8 @@ export function App() {
   const [lexicalQuery, setLexicalQuery] = useState<LexicalQuery | null>(null)
   const drawerRef = useRef(drawer)
   const panes = useRef(new Map<string, DocumentPaneHandle>())
+  /** Reading aloud: what is being read, and the document it is in (null for other text, such as the AI panel's). */
+  const [reading, setReading] = useState<{ source: ReadingSource; path: string | null; started: number } | null>(null)
   const dirtyPanes = useRef(new Set<string>())
   const closing = useRef(false)
 
@@ -332,6 +336,24 @@ export function App() {
     }
   }, [active, showDrawer, toggleDrawer])
 
+  /** Reads aloud from the selection in rendered text (the AI panel), else in the open document; stops if already reading. */
+  const readAloudHere = useCallback(() => {
+    setReading((current) => {
+      if (current) return null
+      const selected = selectionSource()
+      if (selected) return { source: selected, path: null, started: Date.now() }
+      const pane = target ? panes.current.get(target.path) : undefined
+      return pane && target ? { source: pane.speechSource(), path: target.path, started: Date.now() } : null
+    })
+  }, [target])
+
+  // Reading a document stops when another one is opened in its place.
+  const [readingTarget, setReadingTarget] = useState(target?.path)
+  if (readingTarget !== target?.path) {
+    setReadingTarget(target?.path)
+    if (reading?.path && reading.path !== target?.path) setReading(null)
+  }
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key === '/') {
@@ -368,6 +390,11 @@ export function App() {
         event.preventDefault()
         event.stopPropagation()
         toggleLeft()
+      } else if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'u') {
+        // Ctrl+Shift+U, as in Edge: read aloud from the selection, wherever it is, or stop.
+        event.preventDefault()
+        event.stopPropagation()
+        readAloudHere()
       } else if (event.key === 'F8') {
         event.preventDefault()
         toggleFocus()
@@ -378,7 +405,7 @@ export function App() {
     // Capture phase so these win over CodeMirror's own bindings (Ctrl+/ toggles comments there).
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [toggleLive, toggleFocus, focusMode, lookUpCurrentWord, toggleDrawer, toggleLeft, active])
+  }, [toggleLive, toggleFocus, focusMode, lookUpCurrentWord, toggleDrawer, toggleLeft, active, readAloudHere])
 
   // The menu bar's commands do what their shortcuts do.
   useLayoutEffect(() => {
@@ -617,8 +644,11 @@ export function App() {
             onClose={() => changeTarget(null)}
             keepAsFile={keptFiles.has(target.path.toLowerCase())}
             onConverted={onConverted}
+            readingAloud={reading?.path === target.path}
+            onReadAloud={(source) => setReading(source ? { source, path: target.path, started: Date.now() } : null)}
           />
         )}
+        {reading && <ReadAloud key={reading.started} source={reading.source} onClose={() => setReading(null)} />}
         {!target && (
           <div className="placeholder">
             <h1 className="wordmark">Verdandi Writer</h1>
@@ -647,6 +677,7 @@ export function App() {
           )}
           {shownDrawer === 'ai' && (
             <AiPanel
+              onReadAloud={(source) => setReading({ source, path: null, started: Date.now() })}
               workspace={aiWorkspace}
               status={status}
               onOpenSettings={() => setSettingsOpen(true)}

@@ -5,6 +5,8 @@ import { PROVIDERS } from '../../shared/ai'
 import type { SidecarStatus } from '../../shared/ipc'
 import { describeMetrics, measureText, type TextMetrics } from '../../shared/readability'
 import type { WordInContext } from './editor/MarkdownEditor'
+import { ReadAloudMenu } from './ReadAloud'
+import { READ_ROOT, READ_TEXT, type ReadingSource } from './readingSources'
 import { AiServerLine } from './AiServer'
 import type { AgentHost } from './agentTools'
 import { chatStore } from './chatStore'
@@ -109,9 +111,11 @@ interface AiPanelProps {
   workspace: AiWorkspace
   status: SidecarStatus | null
   onOpenSettings: () => void
+  /** Reads rendered replies aloud (from the right-click menu). */
+  onReadAloud?: (source: ReadingSource) => void
 }
 
-export function AiPanel({ workspace, status, onOpenSettings }: AiPanelProps) {
+export function AiPanel({ workspace, status, onOpenSettings, onReadAloud }: AiPanelProps) {
   const providers = status?.health?.providers ?? []
   const [settings, setSettings] = useState<AiSettingsState | null>(null)
   const [profileId, setProfileId] = useState('')
@@ -288,7 +292,7 @@ export function AiPanel({ workspace, status, onOpenSettings }: AiPanelProps) {
       </div>
 
       {view === 'chat' ? (
-        <AiChat workspace={workspace} profileId={profileId} top={<>{serverLine}{modelField}</>} />
+        <AiChat workspace={workspace} profileId={profileId} top={<>{serverLine}{modelField}</>} onReadAloud={onReadAloud} />
       ) : (
         <div className="lexical-body">
           {serverLine}
@@ -318,7 +322,8 @@ export function AiPanel({ workspace, status, onOpenSettings }: AiPanelProps) {
           {message && <p className="lexical-message">{message}</p>}
 
           {run && (
-            <section className="ai-result">
+            <ReadAloudMenu onReadAloud={onReadAloud}>
+            <section className="ai-result" {...{ [READ_ROOT]: '' }}>
               <div className="ai-provenance">
                 {run.start ? provenance : running ? 'Starting…' : ''}
                 {running && <button type="button" className="link-button" onClick={() => void window.verdandi.ai.cancel(run.id)}>Cancel</button>}
@@ -341,7 +346,7 @@ export function AiPanel({ workspace, status, onOpenSettings }: AiPanelProps) {
                   ))}
                 </div>
               ) : (
-                run.text && <div className="ai-text">{run.text}</div>
+                run.text && <div className="ai-text" {...{ [READ_TEXT]: '' }}>{run.text}</div>
               )}
 
               {run.task === 'synthesize' && run.status === 'done' && run.material && run.text.trim() && (
@@ -355,6 +360,7 @@ export function AiPanel({ workspace, status, onOpenSettings }: AiPanelProps) {
                 <p className="lexical-hint">{run.usage.input ?? '?'} tokens in · {run.usage.output ?? '?'} out</p>
               )}
             </section>
+            </ReadAloudMenu>
           )}
         </div>
       )}
@@ -363,7 +369,7 @@ export function AiPanel({ workspace, status, onOpenSettings }: AiPanelProps) {
   )
 }
 
-function AiChat({ workspace, profileId, top }: { workspace: AiWorkspace; profileId: string; top: ReactNode }) {
+function AiChat({ workspace, profileId, top, onReadAloud }: { workspace: AiWorkspace; profileId: string; top: ReactNode; onReadAloud?: (source: ReadingSource) => void }) {
   const chat = useSyncExternalStore(chatStore.subscribe, chatStore.snapshot)
   const [draft, setDraft] = useState('')
   const [attach, setAttach] = useState(true)
@@ -402,7 +408,8 @@ function AiChat({ workspace, profileId, top }: { workspace: AiWorkspace; profile
 
   return (
     <div className="ai-chat">
-      <div className="ai-chat-log" ref={log}>
+      <ReadAloudMenu onReadAloud={onReadAloud}>
+      <div className="ai-chat-log" ref={log} {...{ [READ_ROOT]: '' }}>
         {top}
         {chat.turns.length === 0 && (
           <p className="lexical-hint">
@@ -427,7 +434,7 @@ function AiChat({ workspace, profileId, top }: { workspace: AiWorkspace; profile
                   {turn.status === 'cancelled' && ' · stopped'}
                 </span>
                 {turn.parts.map((part, partIndex) => part.type === 'text'
-                  ? <div key={partIndex} className="ai-text">{part.text}</div>
+                  ? <div key={partIndex} className="ai-text" {...{ [READ_TEXT]: '' }}>{part.text}</div>
                   : <div key={partIndex} className={`ai-chat-tool${part.isError ? ' status-error' : ''}`}>↳ {part.summary}</div>)}
                 {turn.status === 'running' && turn.provenance && turn.parts.at(-1)?.type !== 'text' && <span className="ai-chat-meta">{turn.notice ?? 'Working…'}</span>}
                 {turn.status === 'error' && turn.error && <p className="lexical-message status-error">{turn.error}</p>}
@@ -436,6 +443,7 @@ function AiChat({ workspace, profileId, top }: { workspace: AiWorkspace; profile
           </div>
         ))}
       </div>
+      </ReadAloudMenu>
       <form className="ai-chat-composer" onSubmit={(event) => { event.preventDefault(); send() }}>
         <textarea
           value={draft}

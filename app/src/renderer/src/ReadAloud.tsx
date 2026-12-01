@@ -1,38 +1,27 @@
 import { Pause, Play, SkipBack, SkipForward, X } from 'lucide-react'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
-import { type SpeechSegment, speechSegments } from '../../shared/speech'
-import type { MarkdownEditorHandle } from './editor/MarkdownEditor'
-import { readPref, writePref } from './prefs'
 import { loadVoices, pickVoice, speechSupported, voicesFor } from '@norn-apps/speech'
+
+import { readPref, writePref } from './prefs'
+import { ContextMenu } from './menu'
+import { pointSource, READ_ROOT, type ReadingSource } from './readingSources'
 import { speaker } from './speaker'
 
 const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2]
 
 interface ReadAloudProps {
-  /** The document's section grid. */
-  editor: () => MarkdownEditorHandle | null
+  /** What to read; a new source starts reading it from its own starting place. */
+  source: ReadingSource
   onClose: () => void
 }
 
-/** Every piece to say in the sections in view, and which to start at. */
-function gather(editor: MarkdownEditorHandle | null, from: { id: number; offset: number } | null): { segments: SpeechSegment[]; index: number } {
-  const source = editor?.speechRows?.()
-  if (!source) return { segments: [], index: 0 }
-  const segments = source.rows.flatMap((row) => speechSegments(row.id, row.text))
-  const start = from ?? source.start
-  if (!start) return { segments, index: 0 }
-  const index = segments.findIndex((segment) => segment.row === start.id && segment.end > start.offset)
-  const later = segments.findIndex((segment, at) => at > 0 && segments[at - 1].row === start.id && segment.row !== start.id)
-  return { segments, index: index >= 0 ? index : Math.max(0, later) }
-}
-
 /**
- * Reads the document aloud, sentence by sentence, from the cursor (or the top of the
- * screen): the sentence being said is highlighted and kept in view. Floating controls
+ * Reads text aloud, sentence by sentence, from where the source starts to the end of the
+ * text it holds: the sentence being said is highlighted and kept in view. Floating controls
  * go back or on a sentence, pause, and set the speed and voice, kept on this computer.
  */
-export function ReadAloud({ editor, onClose }: ReadAloudProps) {
+export function ReadAloud({ source, onClose }: ReadAloudProps) {
   const state = useSyncExternalStore(speaker.subscribe, speaker.getSnapshot)
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
   const [voiceUri, setVoiceUri] = useState(() => readPref('speechVoice'))
@@ -51,31 +40,31 @@ export function ReadAloud({ editor, onClose }: ReadAloudProps) {
   // Start when opened; stop, and clear the highlight, when closed.
   useEffect(() => {
     speaker.setEvents({
-      onSegment: (segment) => {
-        editor()?.markSpeechIn?.(segment.row, { from: segment.start, to: segment.end })
+      onSegment: (piece) => {
+        source.show(piece)
         setFinished(false)
       },
       onEnd: () => {
-        editor()?.markSpeechIn?.(null, null)
+        source.show(null)
         setFinished(true)
       },
     })
-    const { segments, index } = gather(editor(), null)
-    speaker.load(segments, index)
+    const { pieces, index } = source.gather(null)
+    speaker.load(pieces, index)
     speaker.play(index)
     return () => {
       speaker.setEvents({})
       speaker.stop()
-      editor()?.markSpeechIn?.(null, null)
+      source.show(null)
     }
-  }, [editor])
+  }, [source])
 
   // Playing again reads the text as it is now: from the sentence it stopped at, or, once
-  // it has finished, from the cursor or the top of the screen again.
+  // it has finished, from the source's starting place again.
   const resume = () => {
     const current = finished ? undefined : speaker.segment()
-    const { segments, index } = gather(editor(), current ? { id: current.row, offset: current.start } : null)
-    speaker.load(segments, index)
+    const { pieces, index } = source.gather(current ?? null)
+    speaker.load(pieces, index)
     setFinished(false)
     speaker.play()
   }
@@ -123,5 +112,26 @@ export function ReadAloud({ editor, onClose }: ReadAloudProps) {
       )}
       <button type="button" className="icon-button" onClick={onClose} aria-label="Stop reading aloud" title="Stop reading aloud"><X size={14} aria-hidden="true" /></button>
     </div>
+  )
+}
+
+/**
+ * Adds "Read aloud from here" to the right-click menu of rendered text (marked with
+ * READ_ROOT): it reads from the selection there, or from the point clicked, to the end.
+ */
+export function ReadAloudMenu({ onReadAloud, children }: { onReadAloud?: (source: ReadingSource) => void; children: ReactNode }) {
+  const clicked = useRef<{ x: number; y: number; target: EventTarget } | null>(null)
+  if (!onReadAloud) return children
+  const readFromHere = () => {
+    const point = clicked.current
+    const root = point?.target instanceof Element ? point.target.closest(`[${READ_ROOT}]`) : null
+    if (point && root) onReadAloud(pointSource(root, point.x, point.y))
+  }
+  return (
+    <ContextMenu items={[{ label: 'Read aloud from here', hint: 'Ctrl+Shift+U', onClick: readFromHere }]}>
+      <div className="contents" onContextMenuCapture={(event) => { clicked.current = { x: event.clientX, y: event.clientY, target: event.target } }}>
+        {children}
+      </div>
+    </ContextMenu>
   )
 }

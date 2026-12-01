@@ -2,6 +2,7 @@
 // voice helpers come from @norn-apps/speech, shared with Urdr Reader.
 
 import { Speaker } from '@norn-apps/speech'
-import type { SpeechSegment } from '../../shared/speech'
 
-export const speaker = new Speaker<SpeechSegment>()
+import type { Piece } from './readingSources'
+
+export const speaker = new Speaker<Piece>()
