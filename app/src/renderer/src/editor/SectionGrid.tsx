@@ -925,20 +925,6 @@ export function SectionGrid({
         }}>
       <div className="section-main">
       <div className="section-bar" ref={bar}>
-        {showBar && (
-          <div className="section-bar-reading">
-            {jumpItems.length > 0 ? (
-              <DropdownMenu items={jumpItems} trigger={(
-                <button type="button" className="section-bar-title" title="The section you are reading · choose one to go to it" aria-label={`Reading ${readingTitle}. Go to another section`}>
-                  <span>{readingTitle}</span>
-                  <ChevronDown size={13} aria-hidden="true" />
-                </button>
-              )} />
-            ) : (
-              <span className="section-bar-title">{readingTitle}</span>
-            )}
-          </div>
-        )}
         <div className="section-side-tabs section-main-tabs" role="tablist" aria-label="Focus layer: the one each section shows first" onKeyDown={tabKeys}>
           {kinds.map((kind) => (
             <button key={kind} type="button" role="tab" className="section-tab"
@@ -955,6 +941,20 @@ export function SectionGrid({
             </button>
           )}
         </div>
+        {showBar && (
+          <div className="section-bar-reading">
+            {jumpItems.length > 0 ? (
+              <DropdownMenu items={jumpItems} trigger={(
+                <button type="button" className="section-bar-title" title="The section you are reading · choose one to go to it" aria-label={`Reading ${readingTitle}. Go to another section`}>
+                  <span>{readingTitle}</span>
+                  <ChevronDown size={13} aria-hidden="true" />
+                </button>
+              )} />
+            ) : (
+              <span className="section-bar-title">{readingTitle}</span>
+            )}
+          </div>
+        )}
       </div>
       {pageMode && pageIndex >= 0 ? (
         <nav className="section-page-nav" aria-label="Section page">

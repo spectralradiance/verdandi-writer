@@ -215,8 +215,99 @@ button[aria-pressed='true'] {
 .shell {
   display: grid;
   grid-template-columns: 260px 1fr;
-  grid-template-rows: 1fr 28px;
+  grid-template-rows: auto minmax(0, 1fr) 28px;
   height: 100%;
+}
+
+/* The window's title bar: the menu and pane toggles, the open document's name and buttons.
+   Its empty parts drag the window; the system's window buttons sit over its right end
+   (Windows, Linux: the titlebar-area variables leave room for them) or its left (macOS). */
+.titlebar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 0 calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 6px) 0 6px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 13px;
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.titlebar-mac {
+  padding-left: 80px;
+}
+
+.titlebar button,
+.titlebar [role='button'] {
+  -webkit-app-region: no-drag;
+}
+
+/* The bar's buttons: icons with no frame until hovered; on, they take the accent's color. */
+.titlebar button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 30px;
+  height: 28px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.titlebar button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  color: var(--text);
+}
+
+.titlebar button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+.titlebar button.tool-button-flag {
+  color: var(--accent);
+}
+
+/* The document's name, in the middle; it gives way first when the window narrows. */
+.titlebar-title {
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 12px;
+}
+
+.titlebar-title .document-title {
+  flex: 0 1 auto;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.titlebar-title .document-name {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.titlebar-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+/* A thin line between the document's buttons and the panel toggle after them. */
+.titlebar-actions:not(:empty) {
+  margin-right: 4px;
+  padding-right: 6px;
+  border-right: 1px solid var(--border);
 }
 
 .shell-focus {
@@ -234,11 +325,21 @@ button[aria-pressed='true'] {
   border-right: 1px solid var(--border);
 }
 
+/* The panels' tab rows (this one, the layer tabs over the document, and the right
+   panel's) line up under the title bar, each as tall as --tab-row. */
+.shell {
+  --tab-row: 36px;
+}
+
 .sidebar-header {
   display: flex;
-  align-items: center;
+  flex: none;
+  align-items: stretch;
   justify-content: space-between;
-  padding: 10px 10px 6px 14px;
+  box-sizing: border-box;
+  height: var(--tab-row);
+  padding: 0 6px 0 8px;
+  border-bottom: 1px solid var(--border);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.06em;
@@ -408,10 +509,10 @@ button[aria-pressed='true'] {
   min-height: 0;
 }
 
-/* The find box (Ctrl+F): floating in the document's top right corner, under its header. */
+/* The find box (Ctrl+F): floating in the document’s top right corner, under its layer tabs. */
 .find-box {
   position: absolute;
-  top: 54px;
+  top: 44px;
   right: 22px;
   z-index: 30;
   display: flex;
@@ -532,14 +633,6 @@ button[aria-pressed='true'] {
   opacity: 0.5;
 }
 
-.document-header {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--border);
-}
-
 .document-title {
   display: flex;
   flex: 1;
@@ -583,11 +676,6 @@ button[aria-pressed='true'] {
 .save-conflict,
 .save-error {
   color: var(--bad);
-}
-
-.mode-toggles {
-  display: flex;
-  gap: 8px;
 }
 
 .banner {
@@ -1905,6 +1993,10 @@ button.primary {
   gap: 2px;
 }
 
+.sidebar-header > .icon-button {
+  align-self: center;
+}
+
 .sidebar-tabs button {
   padding: 2px 8px;
   font-size: 11px;
@@ -2417,24 +2509,29 @@ button.primary {
   border-left: none;
 }
 
+/* Underlined, as the sidebar's and the document's tabs are. */
 .side-tabs {
   display: flex;
+  flex: none;
   align-items: stretch;
   gap: 2px;
-  padding: 6px 8px 0;
+  box-sizing: border-box;
+  height: var(--tab-row);
+  padding: 0 8px;
   border-bottom: 1px solid var(--border);
+  font-size: 12px;
 }
 
 .side-tabs button[role='tab'] {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 12px 7px;
+  padding: 0 10px;
   color: var(--muted);
   background: transparent;
-  border: 1px solid transparent;
-  border-bottom: none;
-  border-radius: 5px 5px 0 0;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
 }
 
 .side-tabs button[role='tab']:hover {
@@ -2443,14 +2540,7 @@ button.primary {
 
 .side-tabs button[aria-selected='true'] {
   color: var(--text);
-  background: var(--bg);
-  border-color: var(--border);
-  margin-bottom: -1px;
-}
-
-.side-close {
-  margin-left: auto;
-  align-self: center;
+  border-bottom-color: var(--accent);
 }
 
 .side-rail {
@@ -2458,7 +2548,7 @@ button.primary {
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  padding-top: 8px;
+  padding-top: 4px;
   background: var(--surface);
   border-left: 1px solid var(--border);
 }
@@ -2872,7 +2962,8 @@ body.resizing {
   display: flex;
   align-items: center;
   min-width: 0;
-  padding: 6px 10px 0 18px;
+  padding: 3px 10px 3px 18px;
+  border-bottom: 1px solid var(--border);
 }
 
 .section-bar-title {
@@ -2923,6 +3014,12 @@ button.section-bar-title:hover {
 
 .section-side-close {
   color: var(--muted);
+}
+
+/* The layer tabs over the document: as tall as the other panels' tab rows. */
+.section-main-tabs {
+  box-sizing: border-box;
+  min-height: var(--tab-row);
 }
 
 /* After the document's layer tabs: add, rename or delete layers. */

@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 
 import { type AiConfig, type AiMessage, type AiRunRequest, type AiSettingsState, DEFAULT_OLLAMA_URL, normalizeAiConfig, SECRET_NAMES, type SecretName } from '../shared/ai'
 import type { SavedChat } from '../shared/chat'
-import { type DictionaryDownload, type DictionaryStatus, type ExportOptions, IPC, LOCAL_FILE_SCHEME, type LexiconEntry, type WorkspaceState, type WriteRequest } from '../shared/ipc'
+import { type DictionaryDownload, type DictionaryStatus, type ExportOptions, IPC, LOCAL_FILE_SCHEME, type LexiconEntry, TITLE_BAR_HEIGHT, type WorkspaceState, type WriteRequest } from '../shared/ipc'
 import { type FieldChange, type LayerChange, layerNamesOf } from '../shared/layers'
 import { pathFromLocalFileUrl } from '../shared/paths'
 import { MARGIN_INCHES, normalizePreferences } from '../shared/preferences'
@@ -268,7 +268,11 @@ async function applyLaunch(argv: readonly string[]): Promise<string | null> {
   return plan.open
 }
 
+/** A CSS color the page sent for the window buttons: `#rgb`…`#rrggbbaa`, or `rgb()`/`rgba()`. */
+const CSS_COLOR = /^(#[0-9a-f]{3,8}|rgba?\(\s*[\d.]+%?(\s*[,\s/]\s*[\d.]+%?){2,3}\s*\))$/i
+
 function createWindow(): void {
+  const dark = nativeTheme.shouldUseDarkColors
   const window = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -276,7 +280,13 @@ function createWindow(): void {
     minHeight: 480,
     title: 'Verdandi Writer',
     show: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1b1d1c' : '#f7f6f2',
+    backgroundColor: dark ? '#1b1d1c' : '#f7f6f2',
+    // The page draws the title bar, menu button included; the system draws only its window
+    // buttons (over the bar's right end, or the traffic lights at its left on macOS).
+    titleBarStyle: 'hidden',
+    ...(process.platform === 'darwin'
+      ? { trafficLightPosition: { x: 14, y: 12 } }
+      : { titleBarOverlay: { color: dark ? '#242826' : '#efede6', symbolColor: dark ? '#9aa19c' : '#6b716c', height: TITLE_BAR_HEIGHT } }),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -316,6 +326,20 @@ function registerIpc(): void {
     return preferences
   })
   ipcMain.handle(IPC.sidecarStatus, () => sidecar.getStatus())
+  ipcMain.on(IPC.windowMenu, (event, x: unknown, y: unknown) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (!window || typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return
+    // The page's pixels are the window's times the zoom.
+    const zoom = event.sender.getZoomFactor()
+    Menu.getApplicationMenu()?.popup({ window, x: Math.round(x * zoom), y: Math.round(y * zoom) })
+  })
+  ipcMain.on(IPC.windowTitleBar, (event, colors: unknown) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (!window || process.platform === 'darwin' || typeof colors !== 'object' || colors === null) return
+    const { color, symbolColor } = colors as Record<string, unknown>
+    if (typeof color !== 'string' || typeof symbolColor !== 'string' || !CSS_COLOR.test(color) || !CSS_COLOR.test(symbolColor)) return
+    window.setTitleBarOverlay({ color, symbolColor, height: Math.round(TITLE_BAR_HEIGHT * event.sender.getZoomFactor()) })
+  })
   ipcMain.handle(IPC.sidecarLogs, () => sidecar.getLogs())
   ipcMain.handle(IPC.sidecarRestart, () => sidecar.restart())
   ipcMain.handle(IPC.sidecarStop, () => sidecar.stop())

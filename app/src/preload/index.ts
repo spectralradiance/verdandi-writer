@@ -40,6 +40,11 @@ const api: VerdandiApi = {
       }
     },
   },
+  window: {
+    platform: process.platform,
+    showMenu: (x, y) => ipcRenderer.send(IPC.windowMenu, x, y),
+    setTitleBarColors: (colors) => ipcRenderer.send(IPC.windowTitleBar, colors),
+  },
   files: {
     read: (path, options) => ipcRenderer.invoke(IPC.filesRead, path, options),
     write: (request) => ipcRenderer.invoke(IPC.filesWrite, request),

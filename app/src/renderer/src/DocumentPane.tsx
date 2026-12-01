@@ -15,6 +15,7 @@ import { SectionGrid } from './editor/SectionGrid'
 import { FindBox } from './FindBox'
 import { HistoryDialog } from './HistoryDialog'
 import { errorMessage } from './target'
+import { InTitleBar } from './TitleBar'
 import { ViewControls } from './ViewControls'
 import { FieldsDialog, FilterDialog, LayersDialog, SaveViewDialog } from './ViewDialogs'
 import { History, Volume2, X } from 'lucide-react'
@@ -565,17 +566,20 @@ export function DocumentPane({
         <FindBox key={finding.seed} seed={finding.seed} focusKey={finding.key} readOnly={mode === 'read'}
           target={() => editor.current} onClose={() => setFinding(null)} />
       )}
-      <header className="document-header">
+      {/* The document's name and buttons live in the window's title bar. */}
+      <InTitleBar slot="title">
         <div className="document-title" title={path}>
           <span className="document-name">{fileName}</span>
           <span className="document-folder">{folderName(dirname(path))}</span>
           {!exists && <span className="document-new" title="Created when you start typing">new</span>}
+          <span className={`save-state save-${saveState}`} title={saveError ?? undefined}>
+            {exists || saveState !== 'saved' ? SAVE_LABEL[saveState] : ''}
+          </span>
         </div>
-        <span className={`save-state save-${saveState}`} title={saveError ?? undefined}>
-          {exists || saveState !== 'saved' ? SAVE_LABEL[saveState] : ''}
-        </span>
+      </InTitleBar>
+      <InTitleBar slot="actions">
         {exists && (
-          <button type="button" className="icon-button history-button" onClick={() => setHistoryOpen(true)} title="History: earlier versions of this file" aria-label="History"><History size={14} aria-hidden="true" /></button>
+          <button type="button" className="tool-button history-button" onClick={() => setHistoryOpen(true)} title="History: earlier versions of this file" aria-label="History"><History size={16} strokeWidth={1.8} aria-hidden="true" /></button>
         )}
         {loaded && view && mode !== 'convert' && (
           <ViewControls
@@ -599,14 +603,14 @@ export function DocumentPane({
           />
         )}
         {loaded && mode !== 'convert' && (
-          <button type="button" className="icon-button read-aloud-button" aria-pressed={readingAloud}
+          <button type="button" className="tool-button read-aloud-button" aria-pressed={readingAloud}
             onClick={() => onReadAloud?.(readingAloud ? null : editorSource(editor))}
             title={readingAloud ? 'Stop reading aloud' : 'Read aloud from the selection or cursor, or the top of the screen (Ctrl+Shift+U)'} aria-label="Read aloud">
-            <Volume2 size={14} aria-hidden="true" />
+            <Volume2 size={16} strokeWidth={1.8} aria-hidden="true" />
           </button>
         )}
         {headerActions}
-      </header>
+      </InTitleBar>
       {dialog === 'save' && view && (
         <SaveViewDialog
           taken={savedViews.map((saved) => saved.name)}

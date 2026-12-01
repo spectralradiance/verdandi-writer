@@ -84,6 +84,15 @@ export interface SidecarStatus {
 }
 
 /** What the menu bar asks the window to do (the same things its shortcuts do). */
+/** The height of the window's title bar, in CSS pixels: the page's bar and the system's window buttons. */
+export const TITLE_BAR_HEIGHT = 38
+
+/** CSS colors (`#rrggbb` or `rgb()`) for the window buttons the system draws over the title bar. */
+export interface TitleBarColors {
+  color: string
+  symbolColor: string
+}
+
 export type MenuCommand = 'settings' | 'toggleSidebar' | 'search' | 'words' | 'ai' | 'toggleLive' | 'focus'
 
 export interface WorkspaceState {
@@ -339,6 +348,15 @@ export interface VerdandiApi {
     /** A command chosen in the menu bar. */
     onMenuCommand(listener: (command: MenuCommand) => void): () => void
   }
+  /** The window's own title bar, drawn by the page (the system draws only its window buttons). */
+  window: {
+    /** `process.platform`: macOS keeps its menu at the top of the screen and its window buttons on the left. */
+    platform: string
+    /** Opens the app menu (File, Edit, View) at a point in the page, under the title bar's menu button. */
+    showMenu(x: number, y: number): void
+    /** Colors the system's window buttons to match the title bar (Windows and Linux). */
+    setTitleBarColors(colors: TitleBarColors): void
+  }
   files: {
     read(path: string, options?: { allowMissing?: boolean }): Promise<TextDocument>
     write(request: WriteRequest): Promise<WriteResult>
@@ -500,6 +518,8 @@ export const IPC = {
   foldersRead: 'folders:read',
   workspaceChanged: 'workspace:changed',
   menuCommand: 'menu:command',
+  windowMenu: 'window:menu',
+  windowTitleBar: 'window:title-bar',
   foldersCreate: 'folders:create',
   foldersRename: 'folders:rename',
   documentsCreate: 'documents:create',
