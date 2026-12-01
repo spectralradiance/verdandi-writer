@@ -2467,6 +2467,12 @@ button.primary {
   max-width: 160px;
 }
 
+.read-aloud-status {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 /* The sentence being read aloud in rendered text, such as the AI panel's replies */
 ::highlight(verdandi-speech) {
   background-color: color-mix(in srgb, var(--accent) 22%, transparent);
