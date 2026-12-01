@@ -633,9 +633,11 @@ export function DocumentPane({
           }}
         />
       )}
-      {dialog === 'layers' && loaded?.document.layers && (
+      {dialog === 'layers' && loaded?.document.layers && view && (
         <LayersDialog
           layers={loaded.document.layers as Layer[]}
+          view={view}
+          onViewChange={changeView}
           busy={layerBusy}
           error={layerError}
           onChange={(change, label) => void changeLayers(change, label)}
