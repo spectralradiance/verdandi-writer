@@ -46,6 +46,8 @@ export interface DocumentView {
   page: string | null
   /** Sections left out of this view. */
   hidden: string[]
+  /** Layers left out of this view: no tab over the document or beside an open section (their text stays). Never the primary one. */
+  hiddenLayers: ViewKind[]
   /** Sections shown as their name only. */
   collapsed: string[]
   /** Only sections whose fields match every entry (`status: draft`, `tags: act-1`). */
@@ -75,6 +77,7 @@ export function defaultView(layers: readonly string[]): DocumentView {
     layout: 'side',
     page: null,
     hidden: [],
+    hiddenLayers: [],
     collapsed: [],
     filter: {},
   }
@@ -132,6 +135,7 @@ export function normalizeView(value: unknown, layers: readonly string[]): Docume
     layout: raw.layout === 'stacked' ? 'stacked' : 'side',
     page: typeof raw.page === 'string' && raw.page ? raw.page : null,
     hidden: [...new Set(strings(raw.hidden))],
+    hiddenLayers: [...new Set(strings(raw.hiddenLayers))].filter((kind) => kinds.includes(kind) && kind !== primary),
     collapsed: [...new Set(strings(raw.collapsed))],
     filter,
   }
@@ -180,6 +184,7 @@ export function placeLayer(view: DocumentView, kind: ViewKind, place: Place, pos
     return dropEmpty({
       ...view,
       primary: kind,
+      hiddenLayers: view.hiddenLayers.filter((item) => item !== kind),
       under: swap(view.under),
       columns: view.columns.map((column) => ({ ...column, layers: swap(column.layers), active: column.active === kind ? old : column.active })),
     })
@@ -221,15 +226,28 @@ export function showLayer(view: DocumentView, kind: ViewKind): DocumentView {
   return next.sideHidden ? { ...next, sideHidden: false } : next
 }
 
+/** Whether a layer has its tabs in a view: the primary one always does. */
+export function layerShown(view: DocumentView, kind: ViewKind): boolean {
+  return kind === view.primary || !view.hiddenLayers.includes(kind)
+}
+
+/** A view with a layer's tabs shown or left out (the primary layer always shows). */
+export function setLayerShown(view: DocumentView, kind: ViewKind, shown: boolean): DocumentView {
+  if (layerShown(view, kind) === shown || (!shown && kind === view.primary)) return view
+  return { ...view, hiddenLayers: shown ? view.hiddenLayers.filter((item) => item !== kind) : [...view.hiddenLayers, kind] }
+}
+
 /** A view with a layer renamed (`to` a name) or removed (`to` null). */
 export function renameInView(view: DocumentView, from: ViewKind, to: ViewKind | null): DocumentView {
   if (to === null) {
-    if (view.primary === from) return dropEmpty(without({ ...view, primary: 'output' }, 'output'))
-    return dropEmpty(without(view, from))
+    const rest = { ...view, hiddenLayers: view.hiddenLayers.filter((kind) => kind !== from) }
+    if (view.primary === from) return dropEmpty(without({ ...rest, primary: 'output' }, 'output'))
+    return dropEmpty(without(rest, from))
   }
   const map = (kind: ViewKind) => (kind === from ? to : kind)
   return {
     ...view,
+    hiddenLayers: view.hiddenLayers.map(map),
     primary: map(view.primary),
     under: view.under.map(map),
     columns: view.columns.map((column) => ({ ...column, layers: column.layers.map(map), active: column.active === null ? null : map(column.active) })),
@@ -270,7 +288,7 @@ export function sameView(a: DocumentView, b: DocumentView): boolean {
   // Which tab is showing and whether the side is put away are left out: they change in passing.
   const canonical = (view: DocumentView) => JSON.stringify([
     view.primary, view.under, view.columns.map((column) => [column.layers, column.mode, column.width]), view.primaryWidth,
-    view.layout, view.page, [...view.hidden].sort(), [...view.collapsed].sort(),
+    view.layout, view.page, [...view.hidden].sort(), [...view.hiddenLayers].sort(), [...view.collapsed].sort(),
     Object.entries(view.filter).sort(([x], [y]) => x.localeCompare(y)),
   ])
   return canonical(a) === canonical(b)
@@ -349,6 +367,7 @@ export function writeViews(views: readonly SavedView[]): string {
     if (view.layout !== 'side') entry.layout = view.layout
     if (view.page) entry.page = view.page
     if (view.hidden.length) entry.hidden = view.hidden
+    if (view.hiddenLayers.length) entry.hiddenLayers = view.hiddenLayers
     if (view.collapsed.length) entry.collapsed = view.collapsed
     if (Object.keys(view.filter).length) entry.filter = view.filter
     return entry

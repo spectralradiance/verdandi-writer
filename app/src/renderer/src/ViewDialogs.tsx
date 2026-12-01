@@ -1,8 +1,8 @@
-import { Trash2, X } from 'lucide-react'
-import { useState } from 'react'
+import { Anchor, Eye, EyeOff, Info, Trash2, X } from 'lucide-react'
+import { type ReactNode, useState } from 'react'
 
 import { type FieldChange, fieldText, isOwnField, type Layer, type LayerChange, type LayerKind, layerNameError, parseFieldText } from '../../shared/layers'
-import { fieldValues } from '../../shared/views'
+import { type DocumentView, fieldValues, layerShown, setLayerShown } from '../../shared/views'
 import { Modal } from './Modal'
 
 function Header({ title, onClose }: { title: string; onClose: () => void }) {
@@ -103,12 +103,57 @@ const KINDS: { kind: LayerKind; label: string }[] = [
   { kind: 'gallery', label: 'Gallery' },
 ]
 
+/** The columns of the layers table: a title, and what it means in a tooltip on its info icon. */
+const LAYER_COLUMNS: { title: string; info: string }[] = [
+  {
+    title: 'Layer',
+    info: 'Every section has the same layers. In the files each is a callout, such as > [!notes]; an empty one is not written. Rename a layer here and press Enter.',
+  },
+  { title: 'Kind', info: 'Prose is paragraphs. List is an outline of points, read as one outline of the document when it comes first. Gallery is images.' },
+  {
+    title: 'Anchored',
+    info: 'An anchored layer’s blocks sit right after the paragraph they belong to, rather than at the end of the section. A document folder keeps each layer in a file of its own, so its layers aren’t anchored for now.',
+  },
+  { title: 'Shown', info: 'Whether the layer has a tab, over the document and beside an open section, in this view. Hiding a layer keeps what is written in it.' },
+]
+
+/** A column's title, with its meaning on hover. */
+function ColumnTitle({ title, info }: { title: string; info: string }) {
+  return (
+    <span className="layers-heading" role="columnheader">
+      {title}
+      <span className="layers-info" title={info} aria-label={info} role="img"><Info size={12} aria-hidden="true" /></span>
+    </span>
+  )
+}
+
+/** An icon that is on or off (anchored, shown). */
+function IconToggle({ on, onChange, disabled, label, title, icon, offIcon }: {
+  on: boolean
+  onChange: (on: boolean) => void
+  disabled?: boolean
+  label: string
+  title: string
+  icon: ReactNode
+  offIcon?: ReactNode
+}) {
+  return (
+    <button type="button" className="layers-toggle" aria-pressed={on} disabled={disabled} aria-label={label} title={title} onClick={() => onChange(!on)}>
+      {on || !offIcon ? icon : offIcon}
+    </button>
+  )
+}
+
 /**
- * A document folder's layers: add, rename, change the kind of, or delete one. Each
- * change is made at once: renaming or deleting a layer renames or trashes its file.
+ * A document folder's layers: add, rename, change the kind of, or delete one, and
+ * which ones this view shows. Each change to a layer is made at once: renaming or
+ * deleting a layer renames or trashes its file.
  */
-export function LayersDialog({ layers, busy, error, onChange, onClose }: {
+export function LayersDialog({ layers, view, onViewChange, busy, error, onChange, onClose }: {
   layers: readonly Layer[]
+  /** The view in use, for which layers show. */
+  view: DocumentView
+  onViewChange: (change: (view: DocumentView) => DocumentView) => void
   busy: boolean
   error: string | null
   /** Makes one change; resolves once the document has reloaded. */
@@ -119,14 +164,36 @@ export function LayersDialog({ layers, busy, error, onChange, onClose }: {
   const [newName, setNewName] = useState('')
   const [newKind, setNewKind] = useState<LayerKind>('prose')
   const addError = newName.trim() ? layerNameError(newName, layers) : null
+  const shownToggle = (kind: string, name: string) => {
+    const shown = layerShown(view, kind)
+    const focus = kind === view.primary
+    const lower = name.toLowerCase()
+    return (
+      <IconToggle on={shown} disabled={focus} icon={<Eye size={15} aria-hidden="true" />} offIcon={<EyeOff size={15} aria-hidden="true" />}
+        label={`Show the ${lower}`}
+        title={focus
+          ? `The ${lower} is the focus layer, so it always shows. Choose another tab over the document first.`
+          : shown ? `Shown · click to hide the ${lower} in this view` : `Hidden · click to show the ${lower} in this view`}
+        onChange={(on) => onViewChange((current) => setLayerShown(current, kind, on))} />
+    )
+  }
   return (
     <Modal label="Layers" className="view-dialog layers-dialog" onClose={onClose}>
       <Header title="Layers" onClose={onClose} />
       <div className="settings-body">
         <div className="settings-section">
-          <p className="lexical-hint">Every section has the same layers. In the files each is a callout, such as <code>&gt; [!notes]</code>; an empty one is not written.</p>
-          <ul className="layers-list">
-            <li className="layers-row layers-row-fixed"><span className="layers-name">Text</span><span className="lexical-hint">The section’s own text</span></li>
+          <div className="layers-table" role="table" aria-label="Layers">
+            <div className="layers-row layers-head" role="row">
+              {LAYER_COLUMNS.map((column) => <ColumnTitle key={column.title} {...column} />)}
+              <span role="columnheader" aria-label="Delete" />
+            </div>
+            <div className="layers-row layers-row-fixed" role="row">
+              <span className="layers-name" role="cell" title="The section’s own text: always there, and not a callout">Text</span>
+              <span className="layers-fixed" role="cell">Prose</span>
+              <span role="cell" />
+              <span role="cell">{shownToggle('output', 'Text')}</span>
+              <span role="cell" />
+            </div>
             {layers.map((layer) => {
               const draft = names[layer.name] ?? layer.name
               const renameError = draft.trim().toLowerCase() !== layer.name ? layerNameError(draft, layers, layer.name) : null
@@ -135,30 +202,40 @@ export function LayersDialog({ layers, busy, error, onChange, onClose }: {
                 onChange({ rename: layer.name, to: draft.trim().toLowerCase() }, `Renamed the ${layer.name} layer`)
               }
               return (
-                <li className="layers-row" key={layer.name}>
-                  <input className="layers-name" value={draft} aria-label={`Name of the ${layer.name} layer`} disabled={busy}
-                    title={renameError ?? 'Press Enter to rename'}
-                    aria-invalid={renameError !== null}
-                    onChange={(event) => setNames((current) => ({ ...current, [layer.name]: event.target.value }))}
-                    onKeyDown={(event) => { if (event.key === 'Enter') rename() }}
-                    onBlur={rename} />
-                  <select value={layer.kind} disabled={busy} aria-label={`Kind of the ${layer.name} layer`}
-                    onChange={(event) => onChange({ change: layer.name, kind: event.target.value as LayerKind }, `Changed the ${layer.name} layer`)}>
-                    {KINDS.map((option) => <option key={option.kind} value={option.kind}>{option.label}</option>)}
-                  </select>
-                  <label title="Its blocks sit after the paragraph they belong to, rather than at the end of the section">
-                    <input type="checkbox" checked={layer.anchored} disabled={busy}
-                      onChange={(event) => onChange({ change: layer.name, anchored: event.target.checked }, `Changed the ${layer.name} layer`)} /> Anchored
-                  </label>
-                  <button type="button" className="icon-button" disabled={busy} aria-label={`Delete the ${layer.name} layer`} title="Delete this layer…"
-                    onClick={() => onChange({ remove: layer.name }, `Deleted the ${layer.name} layer`)}>
-                    <Trash2 size={13} aria-hidden="true" />
-                  </button>
-                </li>
+                <div className="layers-row" role="row" key={layer.name}>
+                  <span role="cell">
+                    <input className="layers-name" value={draft} aria-label={`Name of the ${layer.name} layer`} disabled={busy}
+                      title={renameError ?? 'Press Enter to rename'}
+                      aria-invalid={renameError !== null}
+                      onChange={(event) => setNames((current) => ({ ...current, [layer.name]: event.target.value }))}
+                      onKeyDown={(event) => { if (event.key === 'Enter') rename() }}
+                      onBlur={rename} />
+                  </span>
+                  <span role="cell">
+                    <select value={layer.kind} disabled={busy} aria-label={`Kind of the ${layer.name} layer`}
+                      onChange={(event) => onChange({ change: layer.name, kind: event.target.value as LayerKind }, `Changed the ${layer.name} layer`)}>
+                      {KINDS.map((option) => <option key={option.kind} value={option.kind}>{option.label}</option>)}
+                    </select>
+                  </span>
+                  <span role="cell">
+                    {/* A document folder's layer is a file of its own: the main process doesn't anchor it (yet). */}
+                    <IconToggle on={layer.anchored} disabled icon={<Anchor size={15} aria-hidden="true" />}
+                      label={`Anchor the ${layer.name} layer`}
+                      title={`Not anchored: the ${layer.name} is a file of its own in this document folder, so its blocks can’t sit after a paragraph yet`}
+                      onChange={(anchored) => onChange({ change: layer.name, anchored }, `Changed the ${layer.name} layer`)} />
+                  </span>
+                  <span role="cell">{shownToggle(layer.name, layer.name)}</span>
+                  <span role="cell">
+                    <button type="button" className="icon-button" disabled={busy} aria-label={`Delete the ${layer.name} layer`} title="Delete this layer…"
+                      onClick={() => onChange({ remove: layer.name }, `Deleted the ${layer.name} layer`)}>
+                      <Trash2 size={13} aria-hidden="true" />
+                    </button>
+                  </span>
+                </div>
               )
             })}
-          </ul>
-          <form className="layers-row layers-add" onSubmit={(event) => {
+          </div>
+          <form className="layers-add" onSubmit={(event) => {
             event.preventDefault()
             if (!newName.trim() || addError) return
             onChange({ add: { name: newName.trim().toLowerCase(), kind: newKind, anchored: false } }, `Added the ${newName.trim().toLowerCase()} layer`)

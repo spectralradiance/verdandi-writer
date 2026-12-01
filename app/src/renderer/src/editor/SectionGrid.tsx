@@ -6,7 +6,7 @@ import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type Mous
 import { suggestEdits } from '../../../shared/diff'
 import { type Layer, layerLabel } from '../../../shared/layers'
 import type { LayerNames } from '../../../shared/notes'
-import { besideLayer, type DocumentView, matchesFilter, placeLayer } from '../../../shared/views'
+import { besideLayer, type DocumentView, layerShown, matchesFilter, placeLayer } from '../../../shared/views'
 import { DropdownMenu, type MenuItem } from '../menu'
 import type { FindQuery } from './find'
 import { GalleryCell } from './GalleryCell'
@@ -172,7 +172,9 @@ export function SectionGrid({
   /** The section the right column shows: the open one, or the one closing until the column has slid shut. */
   const [panelId, setPanelId] = useState<number | null>(null)
   const openIdRef = useRef<number | null>(null)
-  const sideKinds = useMemo(() => kinds.filter((kind) => kind !== primary), [kinds, primary])
+  /** The layers this view shows: a hidden one has no tab, beside a section or over the document. */
+  const shownKinds = useMemo(() => kinds.filter((kind) => kind === primary || !view.hiddenLayers.includes(kind)), [kinds, primary, view.hiddenLayers])
+  const sideKinds = useMemo(() => shownKinds.filter((kind) => kind !== primary), [shownKinds, primary])
   /** The layer showing beside the open section: the tab chosen last. */
   const beside = besideLayer(view, sideKinds)
   /** On a section's own page its other layers show one under another. */
@@ -245,6 +247,8 @@ export function SectionGrid({
     parent.current.onViewChange((current) => {
       let next = current
       if (kind !== primary && current.page === null && current.beside !== kind) next = { ...next, beside: kind }
+      // A layer left out of the view comes back to show what was asked for in it.
+      if (!layerShown(next, kind)) next = { ...next, hiddenLayers: next.hiddenLayers.filter((item) => item !== kind) }
       if (next.collapsed.includes(row.key)) next = { ...next, collapsed: next.collapsed.filter((key) => key !== row.key) }
       if (next.page !== null && next.page !== row.key) next = { ...next, page: row.key }
       if (next.hidden.includes(row.key)) next = { ...next, hidden: next.hidden.filter((key) => key !== row.key) }
@@ -479,8 +483,10 @@ export function SectionGrid({
     return starts
   }
 
-  /** The layers in the order to look for something in: what the view shows first. */
-  const searchOrder = (): CellKind[] => [primary, ...(beside ? [beside] : []), ...sideKinds.filter((kind) => kind !== beside)]
+  /** The layers in the order to look for something in: what the view shows first, then the layers it leaves out (shown again if found there). */
+  const searchOrder = (): CellKind[] => [
+    primary, ...(beside ? [beside] : []), ...sideKinds.filter((kind) => kind !== beside), ...kinds.filter((kind) => !shownKinds.includes(kind)),
+  ]
 
   /** Shows `next` (the whole file) as suggestions in the editors whose text it changes. */
   const proposeFile = (next: string, label: string, additive: boolean): number => {
@@ -926,7 +932,7 @@ export function SectionGrid({
       <div className="section-main">
       <div className="section-bar" ref={bar}>
         <div className="section-side-tabs section-main-tabs" role="tablist" aria-label="Focus layer: the one each section shows first" onKeyDown={tabKeys}>
-          {kinds.map((kind) => (
+          {shownKinds.map((kind) => (
             <button key={kind} type="button" role="tab" className="section-tab"
               aria-selected={kind === primary} tabIndex={kind === primary ? 0 : -1}
               title={`Each section’s ${kindLabel(kind).toLowerCase()} first`}

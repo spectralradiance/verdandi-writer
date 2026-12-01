@@ -3706,7 +3706,7 @@ h5.section-name, h6.section-name { font-size: 1em; color: var(--muted); }
 }
 
 .view-filter-row,
-.layers-row {
+.layers-add {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -3718,31 +3718,125 @@ h5.section-name, h6.section-name { font-size: 1em; color: var(--muted); }
   min-width: 0;
 }
 
-.layers-list {
+/* The layers table: name, kind, anchored, shown, delete; the titles over the same columns. */
+.layers-table {
   margin: 0 0 10px;
-  padding: 0;
-  list-style: none;
 }
 
-.layers-row .layers-name {
-  flex: 1;
+.layers-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px 76px 64px 30px;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.layers-row > [role='cell'] {
+  display: flex;
+  align-items: center;
   min-width: 0;
 }
 
-.layers-row-fixed .layers-name {
-  flex: 0 0 auto;
-  padding: 2px 6px;
+/* The toggles and the delete button sit under the middle of their titles. */
+.layers-row > :nth-child(n + 3) {
+  justify-content: center;
+}
+
+.layers-row select,
+.layers-row input.layers-name {
+  width: 100%;
+  min-width: 0;
+}
+
+.layers-head {
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.layers-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
   font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.layers-head > :nth-child(n + 3) {
+  justify-content: center;
+}
+
+/* Hover for what the column means. */
+.layers-info {
+  display: inline-flex;
+  color: var(--muted);
+  opacity: 0.7;
+  cursor: help;
+}
+
+.layers-info:hover {
+  color: var(--accent);
+  opacity: 1;
+}
+
+/* The text's row: not a layer to rename, change or delete. */
+.layers-row-fixed .layers-name {
+  padding: 2px 7px;
+  font-weight: 600;
+}
+
+.layers-fixed {
+  padding: 2px 7px;
+  color: var(--muted);
 }
 
 .layers-row input[aria-invalid='true'] {
   border-color: var(--danger, #b3412f);
 }
 
+/* Anchored, shown: an icon that is muted when off and takes the accent when on. */
+.layers-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  opacity: 0.6;
+}
+
+.layers-toggle:hover:not(:disabled) {
+  border-color: var(--border);
+  opacity: 1;
+}
+
+.layers-toggle[aria-pressed='true'] {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  opacity: 1;
+}
+
+.layers-toggle:disabled {
+  opacity: 0.45;
+}
+
 .layers-add {
   margin-top: 4px;
   padding-top: 10px;
   border-top: 1px solid var(--border);
+}
+
+.layers-add .layers-name {
+  flex: 1;
+  min-width: 0;
 }
 
 /* A gallery layer (Phase 8): its images as a grid, with the Markdown a click away. */

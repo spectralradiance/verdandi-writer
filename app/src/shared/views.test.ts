@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { defaultView, fieldValues, foldColumns, matchesFilter, normalizeView, parseViews, placeLayer, placeOf, renameInView, sameView, showLayer, sideShowing, type ViewColumn, writeViews } from './views'
+import { defaultView, fieldValues, foldColumns, layerShown, matchesFilter, normalizeView, parseViews, placeLayer, placeOf, renameInView, sameView, setLayerShown, showLayer, sideShowing, type ViewColumn, writeViews } from './views'
 
 describe('views', () => {
   it('normalizes a stored view against the document’s layers', () => {
     expect(normalizeView({ primary: 'gone', layout: 'stacked', hidden: ['a'], columns: [{ layers: ['notes', 'notes', 'x'] }] }, ['notes'])).toEqual({
       primary: 'output', under: [], columns: [{ layers: ['notes'], mode: 'tabs', active: 'notes', width: 1 }], sideHidden: false, beside: 'notes', primaryWidth: 1,
-      layout: 'stacked', page: null, hidden: ['a'], collapsed: [], filter: {},
+      layout: 'stacked', page: null, hidden: ['a'], hiddenLayers: [], collapsed: [], filter: {},
     })
     // Each layer in one place at most; at most two columns; empty ones dropped.
     const view = normalizeView({
@@ -18,6 +18,27 @@ describe('views', () => {
       { layers: ['output', 'research'], mode: 'stack', active: 'output', width: 4 },
       { layers: ['images'], mode: 'tabs', active: 'images', width: 1 },
     ])
+  })
+
+  it('hides and shows layers, never the primary one', () => {
+    const base = normalizeView(null, ['notes', 'outline'])
+    const hidden = setLayerShown(base, 'outline', false)
+    expect(hidden.hiddenLayers).toEqual(['outline'])
+    expect(layerShown(hidden, 'outline')).toBe(false)
+    expect(layerShown(hidden, 'notes')).toBe(true)
+    expect(setLayerShown(hidden, 'outline', true).hiddenLayers).toEqual([])
+    // The primary layer always shows; made primary, a hidden layer shows again.
+    expect(setLayerShown(base, 'output', false)).toBe(base)
+    expect(placeLayer(hidden, 'outline', { at: 'primary' }).hiddenLayers).toEqual([])
+    expect(sameView(base, hidden)).toBe(false)
+    // Stored: unknown layers and the primary one dropped.
+    expect(normalizeView({ primary: 'notes', hiddenLayers: ['notes', 'gone', 'outline', 'outline'] }, ['notes', 'outline']).hiddenLayers).toEqual(['outline'])
+    // A hidden layer renamed stays hidden; deleted, it is forgotten.
+    expect(renameInView(hidden, 'outline', 'plan').hiddenLayers).toEqual(['plan'])
+    expect(renameInView(hidden, 'outline', null).hiddenLayers).toEqual([])
+    // Saved with a view, and read back.
+    const [saved] = parseViews(writeViews([{ ...hidden, name: 'Quiet' }]), ['notes', 'outline'])
+    expect(saved.hiddenLayers).toEqual(['outline'])
   })
 
   it('reads views saved before columns', () => {
