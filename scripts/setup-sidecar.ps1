@@ -2,18 +2,10 @@
 .SYNOPSIS
     Create sidecar/.venv and install the Python AI sidecar's dependencies.
 
-.PARAMETER NoTorch
-    Skip PyTorch and the local-model libraries (transformers, bitsandbytes). The
-    sidecar still runs, reports the GPU through nvidia-smi and can use cloud
-    providers, but the local model provider stays unavailable.
-
-.PARAMETER CudaIndex
-    PyTorch wheel index to install from (cu126, cu128, cu130, ...).
+.DESCRIPTION
+    Local models run in Ollama (https://ollama.com), installed separately; the
+    sidecar needs no PyTorch.
 #>
-param(
-    [switch]$NoTorch,
-    [string]$CudaIndex = 'cu126'
-)
 
 $ErrorActionPreference = 'Stop'
 
@@ -39,12 +31,6 @@ if (-not (Test-Path $python)) {
 
 Invoke-Checked $python -m pip install --upgrade pip
 Invoke-Checked $python -m pip install -r (Join-Path $sidecar 'requirements.txt')
-
-if (-not $NoTorch) {
-    Write-Host "Installing PyTorch from the $CudaIndex wheel index" -ForegroundColor Cyan
-    Invoke-Checked $python -m pip install torch --index-url "https://download.pytorch.org/whl/$CudaIndex"
-    Invoke-Checked $python -m pip install -r (Join-Path $sidecar 'requirements-local.txt')
-}
 
 Write-Host ""
 Write-Host "Sidecar ready: $python" -ForegroundColor Green

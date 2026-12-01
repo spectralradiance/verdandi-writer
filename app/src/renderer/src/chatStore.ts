@@ -1,42 +1,42 @@
 import type { AiContentBlock, AiEvent, AiMessage, AiRunRequest } from '../../shared/ai'
+import type { ChatTurn, SavedChat } from '../../shared/chat'
 import { AGENT_TOOLS, type AgentHost, AgentToolbox } from './agentTools'
+import { readPref, writePref } from './prefs'
 import { errorMessage } from './target'
 
-/** A piece of an assistant turn: what it said, or a tool it used. */
-export type ChatPart =
-  | { type: 'text'; text: string }
-  | { type: 'tool'; summary: string; isError: boolean }
-
-export interface ChatTurn {
-  role: 'user' | 'assistant'
-  /** User turns: the message. */
-  text: string
-  /** Assistant turns: text and tool steps in the order they happened. */
-  parts: ChatPart[]
-  /** Assistant turns: which model answered. */
-  provenance?: string
-  /** What the server says it is doing, such as loading the model, until text arrives. */
-  notice?: string
-  error?: string | null
-  status?: 'running' | 'done' | 'error' | 'cancelled'
-  /** User turns: what was attached as context, for the bubble's caption. */
-  context?: string
-  /** User turns: sent in agent mode. */
-  agent?: boolean
-}
+export type { ChatPart, ChatTurn } from '../../shared/chat'
 
 export interface ChatState {
+  /** Names the chat's file in the history; a new one for each new chat. */
+  id: string
+  createdAt: string
   turns: ChatTurn[]
   /** A message is being answered (including between an agent's steps). */
   busy: boolean
+  /** Goes up each time the chat is saved, so the history list knows to refresh. */
+  saves: number
 }
 
 /** An agent stops after this many model steps in one answer, in case it loops. */
 const MAX_STEPS = 30
 
+/** Saving waits this long after a change, so a streaming reply is saved about once a second. */
+const SAVE_DELAY_MS = 1000
+/** The open chat's id, so it reopens after the window reloads or the app restarts. */
+const OPEN_CHAT_PREF = 'aiChat'
+
+function newChatId(): string {
+  return `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`
+}
+
+function emptyChat(): ChatState {
+  return { id: newChatId(), createdAt: new Date().toISOString(), turns: [], busy: false, saves: 0 }
+}
+
 // The conversation lives outside React so it survives switching side-panel drawers, and
-// keeps streaming while the AI panel is closed. It lasts until the window reloads.
-let state: ChatState = { turns: [], busy: false }
+// keeps streaming while the AI panel is closed. It is saved as it changes (chats/ in the
+// app's data folder) and reopened when the window loads.
+let state: ChatState = emptyChat()
 const listeners = new Set<() => void>()
 /**
  * The conversation as the model sees it: user messages as rendered from the prompt
@@ -55,9 +55,57 @@ let stopRequested = false
 // Bumped by clear(), so work still in flight knows its conversation is gone.
 let generation = 0
 
+let saveTimer: ReturnType<typeof setTimeout> | null = null
+let restored = false
+
 function set(next: Partial<ChatState>) {
   state = { ...state, ...next }
   for (const listener of listeners) listener()
+  if (next.turns && state.turns.length) scheduleSave()
+}
+
+/** Saves the open chat a moment after it changes; a reply still streaming is saved as far as it has got. */
+function scheduleSave() {
+  if (saveTimer || !window.verdandi.chats) return
+  saveTimer = setTimeout(saveNow, SAVE_DELAY_MS)
+}
+
+function saveNow() {
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = null
+  const { id, createdAt, turns } = state
+  if (!turns.length || !window.verdandi.chats) return
+  writePref(OPEN_CHAT_PREF, id)
+  void window.verdandi.chats.save({ id, createdAt, turns, transcript }).then(
+    () => { if (state.id === id) set({ saves: state.saves + 1 }) },
+    () => {},
+  )
+}
+
+/**
+ * A chat as it was saved, ready to continue. A reply cut off by the window closing is
+ * marked as interrupted, and what it had said joins the transcript so the model sees it.
+ */
+export function reopen(chat: Pick<SavedChat, 'turns' | 'transcript'>): { turns: ChatTurn[]; transcript: AiMessage[] } {
+  let messages = chat.transcript
+  const turns = chat.turns.map((turn): ChatTurn => (turn.status === 'running'
+    ? { ...turn, status: 'error', notice: undefined, error: 'Interrupted: the window closed before this reply finished.' }
+    : turn))
+  const last = chat.turns.at(-1)
+  const partial = last?.status === 'running' ? last.parts.map((part) => (part.type === 'text' ? part.text : '')).join('').trim() : ''
+  if (partial && messages.at(-1)?.role === 'user') messages = [...messages, { role: 'assistant', content: partial }]
+  return { turns, transcript: messages }
+}
+
+/** Opens the chat that was open last, once, if nothing has been said in this window yet. */
+function restore() {
+  if (restored) return
+  restored = true
+  const id = readPref(OPEN_CHAT_PREF)
+  if (!id || !window.verdandi.chats) return
+  void window.verdandi.chats.load(id).then((chat) => {
+    if (chat && !state.turns.length && !state.busy) void chatStore.open(chat.id, chat)
+  }, () => {})
 }
 
 function updateLast(change: (turn: ChatTurn) => ChatTurn) {
@@ -186,9 +234,22 @@ interface SendOptions {
   agent?: AgentHost | null
 }
 
+/** Stops whatever is running and forgets the conversation in memory. */
+function reset() {
+  if (currentRun) void window.verdandi.ai.cancel(currentRun)
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = null
+  generation += 1
+  early = null
+  currentRun = null
+  handlers.clear()
+  transcript = []
+}
+
 export const chatStore = {
   subscribe(listener: () => void): () => void {
     ensureSubscribed()
+    restore()
     listeners.add(listener)
     return () => listeners.delete(listener)
   },
@@ -283,13 +344,37 @@ export const chatStore = {
     if (currentRun) void window.verdandi.ai.cancel(currentRun)
   },
 
+  /** Starts a new chat. The one that was open stays in the history. */
   clear() {
-    if (currentRun) void window.verdandi.ai.cancel(currentRun)
-    generation += 1
-    early = null
-    currentRun = null
-    handlers.clear()
-    transcript = []
-    set({ turns: [], busy: false })
+    if (state.turns.length) saveNow()
+    reset()
+    writePref(OPEN_CHAT_PREF, null)
+    set(emptyChat())
+  },
+
+  /** Opens a saved chat to read or continue; the open one is saved first. Not while a reply is running. */
+  async open(id: string, loaded?: SavedChat) {
+    if (state.busy || id === state.id) return
+    const chat = loaded ?? await window.verdandi.chats.load(id)
+    if (!chat) throw new Error('That chat could not be found. It may have been deleted.')
+    if (state.busy) return
+    if (state.turns.length) saveNow()
+    reset()
+    const reopened = reopen(chat)
+    transcript = reopened.transcript
+    writePref(OPEN_CHAT_PREF, chat.id)
+    set({ id: chat.id, createdAt: chat.createdAt, turns: reopened.turns, busy: false, saves: state.saves + 1 })
+  },
+
+  /** Deletes a saved chat; deleting the open one starts a new chat. */
+  async remove(id: string) {
+    if (id === state.id) {
+      if (state.busy) return
+      reset()
+      writePref(OPEN_CHAT_PREF, null)
+      set(emptyChat())
+    }
+    await window.verdandi.chats.remove(id)
+    set({ saves: state.saves + 1 })
   },
 }

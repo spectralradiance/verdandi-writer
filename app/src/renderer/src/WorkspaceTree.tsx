@@ -6,7 +6,7 @@ import { folderName } from '../../shared/format'
 import type { FolderListing } from '../../shared/ipc'
 import { dirname, joinPath, samePath } from '../../shared/paths'
 import { onDiskChange, touchesFile, touchesFolder } from './changes'
-import { FilesIcon, OutlineIcon, PaneIcon, SearchIcon } from './icons'
+import { FilesIcon, OutlineIcon, SearchIcon } from './icons'
 import { ContextMenu } from './menu'
 import { errorMessage, type OpenTarget } from './target'
 import { ChevronDown, ChevronRight, FilePlus, FolderPlus, X } from 'lucide-react'
@@ -372,9 +372,6 @@ export function WorkspaceTree({
   if (collapsed) {
     return (
       <nav className="side-rail left-rail" aria-label="Sidebar">
-        <button type="button" className="side-rail-tab" onClick={onToggle} title="Show sidebar (Ctrl+\)" aria-label="Show sidebar">
-          <PaneIcon side="left" open={false} />
-        </button>
         {SIDEBAR_TABS.map((item) => (
           <button key={item.id} type="button" className="side-rail-tab" title={item.title} aria-label={item.label}
             onClick={() => {
@@ -396,10 +393,9 @@ export function WorkspaceTree({
               <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} onClick={() => onTab(item.id)} title={item.title}>{item.label}</button>
             ))}
           </nav>
-          <button type="button" className="icon-button" onClick={onAddRoot} title="Add folder…" aria-label="Add folder"><FolderPlus size={14} aria-hidden="true" /></button>
-          <button type="button" className="icon-button" onClick={onToggle} title="Hide sidebar (Ctrl+\)" aria-label="Hide sidebar">
-            <PaneIcon side="left" open />
-          </button>
+          {tab === 'files' && (
+            <button type="button" className="icon-button" onClick={onAddRoot} title="Add folder…" aria-label="Add folder"><FolderPlus size={14} aria-hidden="true" /></button>
+          )}
         </header>
         {tab === 'search' ? search : tab === 'outline' ? outline : roots.length === 0 ? (
           <>

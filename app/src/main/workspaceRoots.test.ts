@@ -22,7 +22,7 @@ describe('workspace roots', () => {
 
 describe('settings', () => {
   it('drops malformed values', () => {
-    const empty = { workspaceRoots: [], dictionaryPath: null, lexiconDir: null, ai: DEFAULT_AI_CONFIG, compatBaseUrl: '', preferences: DEFAULT_PREFERENCES }
+    const empty = { workspaceRoots: [], dictionaryPath: null, lexiconDir: null, ai: DEFAULT_AI_CONFIG, compatBaseUrl: '', ollamaUrl: '', preferences: DEFAULT_PREFERENCES }
     expect(parseSettings({ workspaceRoots: ['a', 3, '', null], dictionaryPath: 7 })).toEqual({ ...empty, workspaceRoots: ['a'] })
     expect(parseSettings('nonsense')).toEqual(empty)
   })

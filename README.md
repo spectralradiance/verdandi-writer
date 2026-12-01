@@ -11,11 +11,10 @@ Verdandi is one of three Norn apps: **Urdr Reader** is for reading (highlights f
 
 ## Setup (Windows, PowerShell)
 
-Requires Node.js 22+ and Python 3.11+.
+Requires Node.js 22+ and Python 3.11+. For local models, also install [Ollama](https://ollama.com/download).
 
 ```powershell
-.\scripts\setup-sidecar.ps1           # venv + FastAPI + CUDA PyTorch (cu126)
-.\scripts\setup-sidecar.ps1 -NoTorch  # skip the ~2.5 GB PyTorch download for now
+.\scripts\setup-sidecar.ps1           # venv + FastAPI + the AI providers' SDKs
 cd app; npm install                   # also downloads the Electron binary
 ```
 
@@ -26,7 +25,7 @@ cd app; npm install                   # also downloads the Electron binary
 .\scripts\dev.ps1 -SidecarOnly  # just the sidecar on :8765, printing its token
 ```
 
-The status bar shows the sidecar state, GPU memory, PyTorch/CUDA and which AI providers have keys. Click it for details, logs and a restart button.
+The status bar shows the sidecar state, GPU memory, whether Ollama is running and which AI providers have keys. Click it for details, logs and a restart button.
 
 API keys are set in the app under **AI → ⚙ AI settings → Keys** (stored encrypted). Keys already in the environment the app starts from (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`) also work; keys saved in the app take precedence.
 
@@ -89,7 +88,7 @@ Each section has a **⋯ menu** (at the top right of the row): **Rename section*
 
 Edits on either side go straight into the file: notes typed for a section without any start a `::: notes` block at its end, and existing blocks stay where they are in the text. A heading or notes markers typed into a side are sorted into rows when you leave it. **Ctrl+Alt+N** moves round a section's text and its other layers, opening them beside it, and the arrow keys move on to the next or previous section at the end of one. Headings inside notes never start a section. Word counts keep the layers apart (the status bar counts the focus layer only: its words, reading time, and how many sections have something in it), exports leave notes out (or export only the notes), AI Analyze ignores them, and **Draft output from notes** drafts the section at the cursor from its notes.
 
-**New document** (folder right-click, or the + on a folder) makes a document folder with one empty section, "Introduction".
+**New document** (folder right-click, or the + on a folder) makes a document folder with one empty section, "Introduction". An empty section shows only its name, taking little room; click beside or under the name to write in it, and it shrinks back if you leave it empty.
 
 ## Working in the sidebar
 
@@ -122,32 +121,31 @@ Open the **AI** panel (button in the document header, or Ctrl+J). It has two vie
 - **Analyze structure** — order, balance, gaps and overlaps across the whole document, from its outline, section sizes and opening lines.
 - **Word choice** — alternatives for the word at the cursor; ↵ replaces it.
 
-**Chat** is a conversation about your work: feedback, ideas, wording. **Enter** sends and **Shift+Enter** starts a new line. With **Attach focused text** on, each message includes the selection, or the whole focused file if nothing is selected (up to about 24,000 characters; inline notes blocks are left out), along with the document and section names. The model sees the whole conversation. The conversation stays put when you switch drawers or close the panel, and keeps streaming meanwhile; **New chat** clears it, and so does reloading the window. Chat follows the same model picker, mode and routing as the tools.
+**Chat** is a conversation about your work: feedback, ideas, wording. **Enter** sends and **Shift+Enter** starts a new line. With **Attach** on, each message includes the selection, or the whole focused file if nothing is selected (up to about 24,000 characters; inline notes blocks are left out), along with the document and section names. The line under the message box shows which: the selection quoted (cut with … when long) or the file's name, with its word count and a note when it is too long to send whole. The model sees the whole conversation. The conversation stays put when you switch drawers or close the panel, and keeps streaming meanwhile. Each chat is saved as you go (about once a second while a reply streams) to `%APPDATA%\Verdandi Writer\chats`, one file per chat, and the open chat comes back when the window reloads or the app restarts; a reply cut off by closing the window is marked as interrupted. **New chat** starts a fresh one, and **History** lists the saved chats, newest first, with their first message, date, number of messages and model: open one to read or continue it (the model sees the earlier messages again), or delete it with ×. Chat follows the same model picker, mode and routing as the tools.
 
-With **Agent** on, the chat can act on your work: ask it to tighten a section, check the piece for consistency, or carry a change through every section. It works in steps, using tools to list the open files, read them (unsaved edits included), read the outline, and search the workspace, then suggests edits. Each tool it uses shows as a line in its reply. Edits are never written directly: they appear in the editor as suggestions, exactly like a draft, so you accept or reject each one. It can only edit files that are open, and the first edit to a file in each answer saves a "Before AI" version to History. **Stop** ends it after the current step, and it stops on its own after 30 steps. Agent mode needs a model that can use tools: Claude, OpenAI or an OpenAI-compatible host (Settings → Routing → Agent); Gemini and the local model are skipped.
+With **Agent** on, the chat can act on your work: ask it to tighten a section, check the piece for consistency, or carry a change through every section. It works in steps, using tools to list the open files, read them (unsaved edits included), read the outline, and search the workspace, then suggests edits. Each tool it uses shows as a line in its reply. Edits are never written directly: they appear in the editor as suggestions, exactly like a draft, so you accept or reject each one. It can only edit files that are open, and the first edit to a file in each answer saves a "Before AI" version to History. **Stop** ends it after the current step, and it stops on its own after 30 steps. Agent mode needs a model that can use tools: Claude, OpenAI, an OpenAI-compatible host, or an Ollama model that lists **tools** among its abilities (Settings → Routing → Agent); Gemini is skipped. Small local models often use tools poorly.
 
 Set up providers under **⚙ AI settings**:
 
-- **Keys** — Anthropic, OpenAI, Gemini, and an optional OpenAI-compatible host (base URL + key; works for OpenRouter-style hosts or a local LM Studio/Ollama server). Keys are encrypted with Windows (DPAPI) and passed only to the local AI server.
+- **Keys** — Anthropic, OpenAI, Gemini, and an optional OpenAI-compatible host (base URL + key; works for OpenRouter-style hosts or LM Studio's local server). Keys are encrypted with Windows (DPAPI) and passed only to the local AI server.
+- **Local models** — models in [Ollama](https://ollama.com): see below.
 - **Models** — profiles (provider + model id). Claude defaults to `claude-opus-5`; OpenAI/Gemini/compatible profiles need a model id. **Test** checks one profile with no fallback.
 - **Routing** — the order each task tries models in. **Local / Hybrid / Cloud** filters that list; unavailable models are skipped, and a model that fails before writing anything falls back to the next.
 - **Prompts** — each task's prompt is an editable Markdown file. In `chat.md` the part above `=== user ===` is the system prompt (with `{{document}}`, `{{section}}` and `{{context}}`), and `{{message}}` is the message you type; earlier turns are sent before it. `agent.md` works the same way for agent mode, but keep its system part free of placeholders: it is resent unchanged with every step.
 
-### The local model
+### Local models with Ollama
 
-The local model runs on your own NVIDIA GPU, so nothing leaves the computer and nothing is paid per use. It needs PyTorch and the transformers stack: run `.\scripts\setup-sidecar.ps1` without `-NoTorch`. If transformers or accelerate are missing, the local model shows as unavailable, with what's missing, instead of accepting a request it can't run. With bitsandbytes installed (the setup script installs it) the model loads in 4-bit, which takes about a third of the memory; without it, it loads in 16-bit.
+[Ollama](https://ollama.com/download) runs open models on this computer, on an NVIDIA, AMD or Apple GPU or on the processor, so nothing leaves the computer and nothing is paid per use. Install and start it; Verdandi finds it at `http://127.0.0.1:11434` (change the address under **⚙ AI settings → Local models**).
 
-**Choosing a model.** The default is Qwen 2.5 7B Instruct. To use another, add a profile under **⚙ AI settings → Models** with the provider **Local model (GPU)** and a Hugging Face model id (or the path of a folder holding one), then put it first under **Routing**. Instruction-tuned chat models work; base models don't. As a rough guide:
+**Local models** lists the models Ollama has downloaded, with size on disk, parameter count, compression (e.g. `Q4_K_M`), the longest context each takes, what it can do (tools, thinking, vision), and whether it's in memory and where. From there you can download a model and watch its progress, delete one, free its memory, or **Use** it: that adds a model profile and puts it in every task's routing, first for Analyze and Word choice and last for the other tasks (and in Agent only if it can use tools). In **Local** mode only local models run.
 
-| Model | Download | GPU memory (4-bit) | Notes |
-|---|---|---|---|
-| `Qwen/Qwen2.5-3B-Instruct` | about 6 GB | about 3 GB | quick; fine for word choice and short feedback |
-| `Qwen/Qwen2.5-7B-Instruct` (default) | about 15 GB | about 6 GB | the best balance on an 8–16 GB card |
-| `Qwen/Qwen2.5-14B-Instruct` | about 30 GB | about 10 GB | better drafting and analysis, slower; needs 12 GB or more |
+To find a model, **Download** offers three ways, each marking whether the download fits your graphics card (with room for the context), is tight, or is too big and will run partly on the processor:
 
-A model that doesn't fit entirely on the GPU is refused rather than run slowly on the CPU.
+- **Suggested**: a short list from Ollama's library, small to large.
+- **From Hugging Face**: search GGUF models on [huggingface.co](https://huggingface.co/models?library=gguf), most downloaded first; open one to see each compression level with its size, and download it through Ollama (as `hf.co/owner/repo:Q4_K_M`). Builds split into several files, and repositories that need a Hugging Face sign-in, are shown but can't be downloaded this way.
+- **By name**: any name Ollama accepts.
 
-**The first run downloads the model.** It goes into the Hugging Face cache (`%USERPROFILE%\.cache\huggingface\hub`; set `HF_HOME` before starting the app to put it elsewhere), and only the first time. The chat shows how far it has got every few seconds, then how long loading onto the GPU is taking. The download keeps going if you close the chat or start a new one, and a later message picks it up where it is. If the app or the computer stops mid-download, the next run starts that file again; the partial files the stopped download left are removed once the model is complete. After that, loading takes a minute or so, and the model is unloaded after 10 idle minutes to give the GPU memory back.
+Each request gets a context window sized to it (at least 8K tokens, at most what the model takes), so a long document isn't silently cut. A thinking model (Qwen 3, DeepSeek R1…) answers without thinking unless its profile turns **thinking** on under **Models**.
 
 Every run is logged (task, model, token usage, input hash, output) to `%APPDATA%\Verdandi Writer\ai-history\<month>.jsonl`.
 

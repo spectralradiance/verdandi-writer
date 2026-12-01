@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 
 import type { SidecarState } from '../../shared/ipc'
 import { SERVER_STATE_LABEL } from './AiServer'
-import { BookIcon, PaneIcon, SparkleIcon } from './icons'
+import { BookIcon, SparkleIcon } from './icons'
 
 /** The panels on the right: dictionary and lexicon, and AI. */
 export type Drawer = 'words' | 'ai'
@@ -15,9 +15,6 @@ export const SIDE_TABS: { id: Drawer; label: string; shortcut: string; icon: () 
 interface SidePanelProps {
   open: Drawer | null
   onSelect: (drawer: Drawer) => void
-  onClose: () => void
-  /** Reopens the panel last shown. */
-  onShow: () => void
   /** The drag handle on the panel's left edge. */
   resizer: ReactNode
   /** Shown as a dot on the AI tab when the server is not online. */
@@ -25,8 +22,8 @@ interface SidePanelProps {
   children: ReactNode
 }
 
-/** The right-hand pane: icon tabs above the open panel, or a slim rail of tabs when closed. */
-export function SidePanel({ open, onSelect, onClose, onShow, resizer, aiState, children }: SidePanelProps) {
+/** The right-hand pane: tabs above the open panel, or a slim rail of tabs when closed. (The title bar shows and hides it.) */
+export function SidePanel({ open, onSelect, resizer, aiState, children }: SidePanelProps) {
   const badge = (id: Drawer) => (id === 'ai' && aiState !== 'online'
     ? <span className={`dot dot-${aiState} side-tab-badge`} aria-hidden="true" />
     : null)
@@ -34,9 +31,6 @@ export function SidePanel({ open, onSelect, onClose, onShow, resizer, aiState, c
   if (!open) {
     return (
       <nav className="side-rail" aria-label="Side panels">
-        <button type="button" className="side-rail-tab" onClick={onShow} title="Show panel" aria-label="Show panel">
-          <PaneIcon side="right" open={false} />
-        </button>
         {SIDE_TABS.map((tab) => (
           <button key={tab.id} type="button" className="side-rail-tab" onClick={() => onSelect(tab.id)} title={`${tab.label} (${tab.shortcut})${hint(tab.id)}`} aria-label={tab.label}>
             <tab.icon />
@@ -56,9 +50,6 @@ export function SidePanel({ open, onSelect, onClose, onShow, resizer, aiState, c
             {badge(tab.id)}
           </button>
         ))}
-        <button type="button" className="icon-button side-close" onClick={onClose} title="Hide panel" aria-label="Hide panel">
-          <PaneIcon side="right" open />
-        </button>
       </nav>
       {children}
       {resizer}

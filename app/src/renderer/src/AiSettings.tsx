@@ -8,8 +8,9 @@ import { AiServerSettings } from './AiServer'
 import { errorMessage } from './target'
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import { Modal } from './Modal'
+import { OllamaModels } from './OllamaModels'
 
-type Tab = 'server' | 'keys' | 'profiles' | 'routing' | 'prompts'
+type Tab = 'server' | 'keys' | 'local' | 'profiles' | 'routing' | 'prompts'
 
 const KEY_LABELS: Record<SecretName, string> = {
   ANTHROPIC_API_KEY: 'Anthropic (Claude)',
@@ -48,9 +49,9 @@ export function AiSettings({ status, onClose }: AiSettingsProps) {
         <button type="button" className="icon-button" onClick={onClose} aria-label="Close"><X size={14} aria-hidden="true" /></button>
       </header>
       <nav className="lexical-tabs" role="tablist">
-        {(['server', 'keys', 'profiles', 'routing', 'prompts'] as Tab[]).map((id) => (
+        {(['server', 'keys', 'local', 'profiles', 'routing', 'prompts'] as Tab[]).map((id) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
-            {{ server: 'Server', keys: 'Keys', profiles: 'Models', routing: 'Routing', prompts: 'Prompts' }[id]}
+            {{ server: 'Server', keys: 'Keys', local: 'Local models', profiles: 'Models', routing: 'Routing', prompts: 'Prompts' }[id]}
           </button>
         ))}
       </nav>
@@ -59,6 +60,7 @@ export function AiSettings({ status, onClose }: AiSettingsProps) {
         {tab === 'server' && <AiServerSettings status={status} />}
         {!state && tab !== 'server' && <p className="lexical-message">Loading…</p>}
         {state && tab === 'keys' && <KeysTab state={state} onChange={guard} />}
+        {state && tab === 'local' && <OllamaModels state={state} onState={guard} onSaveConfig={saveConfig} gpu={status?.health?.gpu ?? null} />}
         {state && tab === 'profiles' && <ProfilesTab config={state.config} providers={providers} onSave={saveConfig} />}
         {state && tab === 'routing' && <RoutingTab config={state.config} onSave={saveConfig} />}
         {state && tab === 'prompts' && (
@@ -128,7 +130,7 @@ function ProfilesTab({ config, providers, onSave }: { config: AiConfig; provider
       <p className="lexical-hint">A model profile is a provider plus a model id. Features never name a vendor; routing picks profiles per task.</p>
       <table className="settings-table">
         <thead>
-          <tr><th>Name</th><th>Provider</th><th>Model id</th><th>Effort</th><th /></tr>
+          <tr><th>Name</th><th>Provider</th><th>Model id</th><th>Effort / thinking</th><th /></tr>
         </thead>
         <tbody>
           {config.profiles.map((profile, index) => {
@@ -147,6 +149,12 @@ function ProfilesTab({ config, providers, onSave }: { config: AiConfig; provider
                   {profile.provider === 'anthropic' ? (
                     <select value={profile.params.effort ?? ''} onChange={(event) => update(index, { params: { ...profile.params, effort: event.target.value || undefined } })}>
                       {EFFORTS.map((effort) => <option key={effort} value={effort}>{effort || 'default'}</option>)}
+                    </select>
+                  ) : profile.provider === 'ollama' ? (
+                    <select value={profile.params.think ? 'on' : ''} title="Let a thinking model reason before it answers: better on hard questions, slower"
+                      onChange={(event) => update(index, { params: { ...profile.params, think: event.target.value === 'on' || undefined } })}>
+                      <option value="">no thinking</option>
+                      <option value="on">thinking</option>
                     </select>
                   ) : '—'}
                 </td>

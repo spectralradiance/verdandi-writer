@@ -17,6 +17,7 @@ import { type LexicalQuery, LexicalPanel } from './LexicalPanel'
 import { readPref, writePref } from './prefs'
 import { StatsDialog } from './StatsDialog'
 import { StatusBar } from './StatusBar'
+import { TitleBar, type TitleBarSlots, TitleBarSlotsProvider } from './TitleBar'
 import { type ActivePane, errorMessage, type OpenTarget, parseTarget, sameTarget } from './target'
 import { IconButton, ModeToggles } from './Toolbar'
 import { ReadAloud } from './ReadAloud'
@@ -507,10 +508,21 @@ export function App() {
   const outline = useOutline(target, docSections, reloadToken)
   const activeInfo = activePath ? infos[activePath] ?? null : null
   const mode = { live, focusMode, onToggleLive: toggleLive, onToggleFocus: toggleFocus }
+  /** The title bar's places for the open document's name and buttons. */
+  const [titleSlots, setTitleSlots] = useState<TitleBarSlots>({ title: null, actions: null })
+  const titleSlot = useCallback((title: HTMLElement | null) => setTitleSlots((current) => (current.title === title ? current : { ...current, title })), [])
+  const actionsSlot = useCallback((actions: HTMLElement | null) => setTitleSlots((current) => (current.actions === actions ? current : { ...current, actions })), [])
+  const shownDrawer = focusMode ? null : drawer
+  /** The sidebar and right panel toggles, in the title bar; none in focus mode. */
+  const paneToggles = focusMode ? null : {
+    left: leftOpen,
+    right: shownDrawer !== null,
+    onLeft: toggleLeft,
+    onRight: () => showDrawer(shownDrawer ? null : lastDrawer.current),
+  }
   const documentTitle = target ? folderName(target.path).replace(/\.[^.]+$/, '') : ''
   // What Settings → Export exports: the open document. Notes are left out of the output.
   const exportTarget = target ? { path: target.path, title: documentTitle } : null
-  const shownDrawer = focusMode ? null : drawer
 
   const aiWorkspace: AiWorkspace = {
     focus: active ? { label: folderName(active.path), inSection: true } : null,
@@ -570,6 +582,7 @@ export function App() {
   }
 
   return (
+    <TitleBarSlotsProvider value={titleSlots}>
     <div
       className={`shell${focusMode ? ' shell-focus' : ''}`}
       style={focusMode ? undefined : {
@@ -578,6 +591,7 @@ export function App() {
         gridTemplateColumns: 'var(--left-pane) minmax(0, 1fr) var(--right-pane)',
       } as CSSProperties}
     >
+      <TitleBar titleSlot={titleSlot} actionsSlot={actionsSlot} panes={paneToggles} />
       {!focusMode && (
         <WorkspaceTree
           roots={workspace.roots}
@@ -660,8 +674,6 @@ export function App() {
         <SidePanel
           open={shownDrawer}
           onSelect={showDrawer}
-          onClose={() => showDrawer(null)}
-          onShow={() => showDrawer(lastDrawer.current)}
           resizer={(
             <ResizeHandle edge="left" width={rightWidth} min={RIGHT_WIDTH.min} max={RIGHT_WIDTH.max} cssVariable="--right-pane"
               onResize={resizeRight} onReset={() => resizeRight(RIGHT_WIDTH.initial)} />
@@ -706,12 +718,6 @@ export function App() {
       <StatusBar
         documentInfo={activeInfo}
         todayWords={todayWords}
-        panes={focusMode ? null : {
-          left: leftOpen,
-          right: shownDrawer !== null,
-          onLeft: toggleLeft,
-          onRight: () => showDrawer(shownDrawer ? null : lastDrawer.current),
-        }}
         onSettings={() => setAppSettingsOpen(true)}
       />
       {converted && (
@@ -747,5 +753,6 @@ export function App() {
         />
       )}
     </div>
+    </TitleBarSlotsProvider>
   )
 }

@@ -5,12 +5,16 @@ import { randomUUID } from 'node:crypto'
 import { dirname, extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { type AiConfig, type AiMessage, type AiRunRequest, type AiSettingsState, normalizeAiConfig, SECRET_NAMES, type SecretName } from '../shared/ai'
-import { type DictionaryDownload, type DictionaryStatus, type ExportOptions, IPC, LOCAL_FILE_SCHEME, type LexiconEntry, type WorkspaceState, type WriteRequest } from '../shared/ipc'
+import { type AiConfig, type AiMessage, type AiRunRequest, type AiSettingsState, DEFAULT_OLLAMA_URL, normalizeAiConfig, SECRET_NAMES, type SecretName } from '../shared/ai'
+import type { SavedChat } from '../shared/chat'
+import { type DictionaryDownload, type DictionaryStatus, type ExportOptions, IPC, LOCAL_FILE_SCHEME, type LexiconEntry, TITLE_BAR_HEIGHT, type WorkspaceState, type WriteRequest } from '../shared/ipc'
 import { type FieldChange, type LayerChange, layerNamesOf } from '../shared/layers'
 import { pathFromLocalFileUrl } from '../shared/paths'
 import { MARGIN_INCHES, normalizePreferences } from '../shared/preferences'
 import { AiBridge } from './aiBridge'
+import { ChatHistory } from './chatHistory'
+import { HuggingFaceClient } from './huggingFace'
+import { OllamaClient } from './ollama'
 import { Dictionary } from './dictionary'
 import { exportMarkdown, plainLinks, writeExport } from './exporter'
 import { BackupStore, PathGuard, writeTextDocument } from './fileService'
@@ -68,9 +72,17 @@ const secrets = new SecretStore(join(app.getPath('userData'), 'keys.json'), {
 const sidecar = new SidecarManager(resolveSidecarPaths(app.getAppPath(), process.env, process.platform), () => ({
   ...secrets.env(),
   ...(settings.get().compatBaseUrl ? { VERDANDI_COMPAT_BASE_URL: settings.get().compatBaseUrl } : {}),
+  VERDANDI_OLLAMA_URL: ollamaUrl(),
 }))
+const huggingFace = new HuggingFaceClient()
+const ollama = new OllamaClient(ollamaUrl, (progress) => mainWindow?.webContents.send(IPC.ollamaPullProgress, progress))
+
+function ollamaUrl(): string {
+  return settings.get().ollamaUrl || DEFAULT_OLLAMA_URL
+}
 const prompts = new PromptStore(join(app.getPath('userData'), 'prompts'))
 const snapshots = new SnapshotStore(join(app.getPath('userData'), 'snapshots'))
+const chats = new ChatHistory(join(app.getPath('userData'), 'chats'))
 const writingStats = new WritingStats(join(app.getPath('userData'), 'stats.json'))
 const styleHistory = new StyleHistory(join(app.getPath('userData'), 'style-history.json'))
 const ai = new AiBridge({
@@ -117,9 +129,17 @@ function aiSettingsState(): AiSettingsState {
     config: settings.get().ai,
     keys: secrets.status(),
     compatBaseUrl: settings.get().compatBaseUrl,
+    ollamaUrl: ollamaUrl(),
     encryptionAvailable: safeStorage.isEncryptionAvailable(),
     promptsDir: prompts.location,
   }
+}
+
+/** Tells the window the AI settings changed, so every view of them stays current, and returns them. */
+function aiSettingsChanged(): AiSettingsState {
+  const state = aiSettingsState()
+  mainWindow?.webContents.send(IPC.aiSettingsChanged, state)
+  return state
 }
 
 /** Renders HTML to PDF in a hidden window with scripts disabled. */
@@ -248,7 +268,11 @@ async function applyLaunch(argv: readonly string[]): Promise<string | null> {
   return plan.open
 }
 
+/** A CSS color the page sent for the window buttons: `#rgb`…`#rrggbbaa`, or `rgb()`/`rgba()`. */
+const CSS_COLOR = /^(#[0-9a-f]{3,8}|rgba?\(\s*[\d.]+%?(\s*[,\s/]\s*[\d.]+%?){2,3}\s*\))$/i
+
 function createWindow(): void {
+  const dark = nativeTheme.shouldUseDarkColors
   const window = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -256,7 +280,13 @@ function createWindow(): void {
     minHeight: 480,
     title: 'Verdandi Writer',
     show: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1b1d1c' : '#f7f6f2',
+    backgroundColor: dark ? '#1b1d1c' : '#f7f6f2',
+    // The page draws the title bar, menu button included; the system draws only its window
+    // buttons (over the bar's right end, or the traffic lights at its left on macOS).
+    titleBarStyle: 'hidden',
+    ...(process.platform === 'darwin'
+      ? { trafficLightPosition: { x: 14, y: 12 } }
+      : { titleBarOverlay: { color: dark ? '#242826' : '#efede6', symbolColor: dark ? '#9aa19c' : '#6b716c', height: TITLE_BAR_HEIGHT } }),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -296,10 +326,23 @@ function registerIpc(): void {
     return preferences
   })
   ipcMain.handle(IPC.sidecarStatus, () => sidecar.getStatus())
+  ipcMain.on(IPC.windowMenu, (event, x: unknown, y: unknown) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (!window || typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return
+    // The page's pixels are the window's times the zoom.
+    const zoom = event.sender.getZoomFactor()
+    Menu.getApplicationMenu()?.popup({ window, x: Math.round(x * zoom), y: Math.round(y * zoom) })
+  })
+  ipcMain.on(IPC.windowTitleBar, (event, colors: unknown) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (!window || process.platform === 'darwin' || typeof colors !== 'object' || colors === null) return
+    const { color, symbolColor } = colors as Record<string, unknown>
+    if (typeof color !== 'string' || typeof symbolColor !== 'string' || !CSS_COLOR.test(color) || !CSS_COLOR.test(symbolColor)) return
+    window.setTitleBarOverlay({ color, symbolColor, height: Math.round(TITLE_BAR_HEIGHT * event.sender.getZoomFactor()) })
+  })
   ipcMain.handle(IPC.sidecarLogs, () => sidecar.getLogs())
   ipcMain.handle(IPC.sidecarRestart, () => sidecar.restart())
   ipcMain.handle(IPC.sidecarStop, () => sidecar.stop())
-  ipcMain.handle(IPC.sidecarInstallTorch, (_event, index: unknown) => sidecar.installTorch(text(index)))
 
   ipcMain.handle(IPC.workspaceGet, async () => {
     await launchReady
@@ -454,20 +497,26 @@ function registerIpc(): void {
   ipcMain.handle(IPC.aiSettings, () => aiSettingsState())
   ipcMain.handle(IPC.aiSaveConfig, (_event, config: AiConfig) => {
     settings.update({ ai: normalizeAiConfig(config) })
-    return aiSettingsState()
+    return aiSettingsChanged()
+  })
+  ipcMain.handle(IPC.aiSetMode, (_event, mode: unknown) => {
+    if (mode !== 'local' && mode !== 'cloud' && mode !== 'hybrid') throw new TypeError('Unknown AI mode.')
+    // Only the mode: a view holding an older copy of the config must not overwrite newer profiles.
+    settings.update({ ai: { ...settings.get().ai, mode } })
+    return aiSettingsChanged()
   })
   ipcMain.handle(IPC.aiSetKey, async (_event, name: unknown, value: unknown) => {
     if (!SECRET_NAMES.includes(name as SecretName)) throw new TypeError('Unknown key name.')
     secrets.set(name as SecretName, typeof value === 'string' ? value : null)
     await sidecar.restart()
-    return aiSettingsState()
+    return aiSettingsChanged()
   })
   ipcMain.handle(IPC.aiSetCompatBaseUrl, async (_event, url: unknown) => {
     const value = text(url).trim()
     if (value && !/^https?:\/\//i.test(value)) throw new Error('The base URL must start with http:// or https://')
     settings.update({ compatBaseUrl: value })
     await sidecar.restart()
-    return aiSettingsState()
+    return aiSettingsChanged()
   })
   ipcMain.handle(IPC.aiOpenPrompts, async () => {
     await prompts.ensureDefaults()
@@ -488,10 +537,29 @@ function registerIpc(): void {
     }
     return renderTemplate(await prompts.template(task as AiRunRequest['task']), variables as Record<string, string>)
   })
-  ipcMain.handle(IPC.aiUnloadLocal, async () => {
-    const connection = sidecar.connection()
-    if (!connection) return
-    await fetch(`${connection.baseUrl}/ai/local/unload`, { method: 'POST', headers: { Authorization: `Bearer ${connection.token}` } })
+  ipcMain.handle(IPC.chatsList, () => chats.list())
+  ipcMain.handle(IPC.chatsLoad, (_event, id: unknown) => chats.load(text(id)))
+  ipcMain.handle(IPC.chatsSave, (_event, chat: unknown) => {
+    const value = chat as Partial<SavedChat> | null
+    if (!value || typeof value.id !== 'string' || typeof value.createdAt !== 'string' || !Array.isArray(value.turns) || !Array.isArray(value.transcript)) {
+      throw new TypeError('Not a chat.')
+    }
+    return chats.save({ id: value.id, createdAt: value.createdAt, turns: value.turns, transcript: value.transcript })
+  })
+  ipcMain.handle(IPC.chatsRemove, (_event, id: unknown) => chats.remove(text(id)))
+  ipcMain.handle(IPC.ollamaStatus, () => ollama.status())
+  ipcMain.handle(IPC.ollamaSearchHf, (_event, query: unknown) => huggingFace.search(text(query)))
+  ipcMain.handle(IPC.ollamaHfVariants, (_event, repo: unknown) => huggingFace.variants(text(repo)))
+  ipcMain.handle(IPC.ollamaPull, (_event, name: unknown) => ollama.pull(text(name).trim()))
+  ipcMain.handle(IPC.ollamaCancelPull, (_event, name: unknown) => ollama.cancelPull(text(name)))
+  ipcMain.handle(IPC.ollamaRemove, (_event, name: unknown) => ollama.remove(text(name)))
+  ipcMain.handle(IPC.ollamaUnload, (_event, name: unknown) => ollama.unload(text(name)))
+  ipcMain.handle(IPC.ollamaSetUrl, async (_event, url: unknown) => {
+    const value = text(url).trim().replace(/\/+$/, '')
+    if (value && !/^https?:\/\//i.test(value)) throw new Error('The Ollama address must start with http:// or https://')
+    settings.update({ ollamaUrl: value === DEFAULT_OLLAMA_URL ? '' : value })
+    await sidecar.restart()
+    return aiSettingsChanged()
   })
 
   ipcMain.handle(IPC.filesRename, async (_event, file: unknown, name: unknown) => {

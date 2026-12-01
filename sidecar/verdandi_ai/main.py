@@ -13,8 +13,7 @@ import os
 import platform
 import sys
 import time
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping
-from contextlib import asynccontextmanager
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any, Protocol
 
 from fastapi import FastAPI, Request
@@ -25,15 +24,11 @@ from .ai_types import ChatMessage, GenerateRequest, Profile, Provider, ToolSpec
 from .providers import build_providers, provider_statuses
 from .router import RoutingConfig, run
 from .schemas import Health, RunRequest
-from .system import GpuProbe, TorchProbe
+from .system import GpuProbe
 
 
 class SnapshotProbe(Protocol):
     def snapshot(self) -> dict[str, Any]: ...
-
-
-class StartableProbe(SnapshotProbe, Protocol):
-    def start(self) -> None: ...
 
 
 def sse(events: Iterator[dict[str, Any]]) -> Iterator[str]:
@@ -45,7 +40,6 @@ def create_app(
     token: str,
     *,
     gpu_probe: SnapshotProbe | None = None,
-    torch_probe: StartableProbe | None = None,
     env: Mapping[str, str] | None = None,
     providers: Mapping[str, Provider] | None = None,
     shutdown: Callable[[], None] | None = None,
@@ -54,21 +48,14 @@ def create_app(
         raise ValueError("a non-empty token is required")
 
     gpu = gpu_probe or GpuProbe()
-    torch_status = torch_probe or TorchProbe()
     environment = os.environ if env is None else env
-    registry = providers if providers is not None else build_providers(environment, torch_status.snapshot)
+    registry = providers if providers is not None else build_providers(environment)
     expected_header = f"Bearer {token}".encode()
     started = time.monotonic()
-
-    @asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        torch_status.start()
-        yield
 
     app = FastAPI(
         title="Verdandi AI sidecar",
         version=__version__,
-        lifespan=lifespan,
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
@@ -81,10 +68,6 @@ def create_app(
             return JSONResponse({"detail": "unauthorized"}, status_code=401)
         return await call_next(request)
 
-    def loaded_models() -> list[str]:
-        local = registry.get("local_hf")
-        return list(getattr(local, "loaded_models", lambda: [])())
-
     @app.get("/health", response_model=Health)
     def health() -> dict[str, Any]:
         return {
@@ -96,9 +79,7 @@ def create_app(
             "pid": os.getpid(),
             "uptime_s": round(time.monotonic() - started, 1),
             "gpu": gpu.snapshot(),
-            "torch": torch_status.snapshot(),
             "providers": provider_statuses(registry),
-            "models_loaded": loaded_models(),
         }
 
     @app.post("/ai/run")
@@ -125,13 +106,6 @@ def create_app(
         )
         events = run(body.task, request, config, registry, override=body.profile_id, only=body.profile_only)
         return StreamingResponse(sse(events), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
-
-    @app.post("/ai/local/unload")
-    def unload_local() -> dict[str, Any]:
-        local = registry.get("local_hf")
-        if local is not None and hasattr(local, "unload"):
-            local.unload()
-        return {"models_loaded": loaded_models()}
 
     @app.post("/shutdown", status_code=202)
     def request_shutdown() -> dict[str, bool]:

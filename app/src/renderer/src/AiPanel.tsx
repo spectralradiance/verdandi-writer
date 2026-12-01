@@ -2,14 +2,18 @@ import { type ReactNode, useCallback, useEffect, useEffectEvent, useRef, useStat
 
 import type { AiEvent, AiMode, AiSettingsState, AiTask } from '../../shared/ai'
 import { PROVIDERS } from '../../shared/ai'
+import { chatTitle } from '../../shared/chat'
 import type { SidecarStatus } from '../../shared/ipc'
 import { describeMetrics, measureText, type TextMetrics } from '../../shared/readability'
 import type { WordInContext } from './editor/MarkdownEditor'
+import { AiMarkdown } from './AiMarkdown'
 import { ReadAloudMenu } from './ReadAloud'
-import { READ_ROOT, READ_TEXT, type ReadingSource } from './readingSources'
+import { READ_ROOT, type ReadingSource } from './readingSources'
 import { AiServerLine } from './AiServer'
 import type { AgentHost } from './agentTools'
+import { chatAttachment, type ChatAttachment } from './chatAttachment'
 import { chatStore } from './chatStore'
+import { ChatHistoryList } from './ChatHistoryList'
 import { readPref, writePref } from './prefs'
 import { errorMessage } from './target'
 import { Settings } from 'lucide-react'
@@ -102,9 +106,6 @@ const MODES: { id: AiMode; label: string; title: string }[] = [
   { id: 'cloud', label: 'Cloud', title: 'Only cloud providers' },
 ]
 
-/** Focused text attached to a chat message, capped to keep prompts reasonable. */
-const CHAT_CONTEXT_CHARS = 24_000
-
 type PanelView = 'tools' | 'chat'
 
 interface AiPanelProps {
@@ -132,6 +133,8 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud }: AiPa
 
   useEffect(() => {
     void refreshSettings()
+    // Settings saved elsewhere (the AI settings dialog) replace this copy, so it never goes stale.
+    return window.verdandi.ai.onSettings(setSettings)
   }, [refreshSettings])
 
   /** Puts a finished draft into its editor as suggestions, after a restore point is saved to History. */
@@ -240,8 +243,7 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud }: AiPa
   }
 
   const setMode = (mode: AiMode) => {
-    if (!settings) return
-    void window.verdandi.ai.saveConfig({ ...settings.config, mode }).then(setSettings)
+    void window.verdandi.ai.setMode(mode).then(setSettings)
   }
 
   const configured = (providerId: string) => providers.find((provider) => provider.id === providerId)?.configured ?? false
@@ -346,7 +348,7 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud }: AiPa
                   ))}
                 </div>
               ) : (
-                run.text && <div className="ai-text" {...{ [READ_TEXT]: '' }}>{run.text}</div>
+                run.text && <AiMarkdown text={run.text} />
               )}
 
               {run.task === 'synthesize' && run.status === 'done' && run.material && run.text.trim() && (
@@ -374,8 +376,10 @@ function AiChat({ workspace, profileId, top, onReadAloud }: { workspace: AiWorks
   const [draft, setDraft] = useState('')
   const [attach, setAttach] = useState(true)
   const [agent, setAgentState] = useState(() => readPref('aiAgent') === 'on')
+  const [showHistory, setShowHistory] = useState(false)
   const log = useRef<HTMLDivElement>(null)
   const busy = chat.busy
+  const attachment = useAttachment(workspace)
 
   const setAgent = (on: boolean) => {
     writePref('aiAgent', on ? 'on' : null)
@@ -391,19 +395,10 @@ function AiChat({ workspace, profileId, top, onReadAloud }: { workspace: AiWorks
     const message = draft.trim()
     if (!message || busy) return
     const active = workspace.readActive()
-    const variables = { document: active?.document ?? '', section: active?.section ? `Section: ${active.section}` : '', context: '' }
-    let contextLabel: string | undefined
-    if (attach && active) {
-      const selected = active.selection.trim()
-      const text = selected || active.text
-      if (text.trim()) {
-        const capped = text.length > CHAT_CONTEXT_CHARS ? `${text.slice(0, CHAT_CONTEXT_CHARS)}\n[…cut for length]` : text
-        variables.context = `## ${selected ? 'Selected passage' : 'Focused text'}\n${capped}`
-        contextLabel = selected ? 'with the selection' : `with ${workspace.focus?.label ?? 'the focused text'}`
-      }
-    }
+    const attached = attach ? chatAttachment(active, workspace.focus?.label ?? null) : null
+    const variables = { document: active?.document ?? '', section: active?.section ? `Section: ${active.section}` : '', context: attached?.context ?? '' }
     setDraft('')
-    void chatStore.send(message, variables, { profileId: profileId || undefined, contextLabel, agent: agent ? workspace.agent : null })
+    void chatStore.send(message, variables, { profileId: profileId || undefined, contextLabel: attached?.sentLabel, agent: agent ? workspace.agent : null })
   }
 
   return (
@@ -411,14 +406,26 @@ function AiChat({ workspace, profileId, top, onReadAloud }: { workspace: AiWorks
       <ReadAloudMenu onReadAloud={onReadAloud}>
       <div className="ai-chat-log" ref={log} {...{ [READ_ROOT]: '' }}>
         {top}
-        {chat.turns.length === 0 && (
+        <div className="ai-chat-bar">
+          <button type="button" className="link-button" aria-expanded={showHistory} onClick={() => setShowHistory((shown) => !shown)}
+            title="Chats are saved as you go; open an earlier one to read or continue it">
+            {showHistory ? '← Back to chat' : 'History'}
+          </button>
+          {!showHistory && chat.turns.length > 0 && <span className="ai-chat-title">{chatTitle(chat.turns)}</span>}
+          {(chat.turns.length > 0 || showHistory) && (
+            <button type="button" className="link-button" disabled={chat.turns.length === 0 && !showHistory}
+              onClick={() => { chatStore.clear(); setShowHistory(false) }} title="Start a new chat; this one stays in History">New chat</button>
+          )}
+        </div>
+        {showHistory && <ChatHistoryList currentId={chat.id} saves={chat.saves} busy={busy} onOpened={() => setShowHistory(false)} />}
+        {!showHistory && chat.turns.length === 0 && (
           <p className="lexical-hint">
-            Ask about the text you are working on: feedback, ideas, wording. With “Attach focused text” on, each message
-            includes the selection, or the whole focused file. With “Agent” on, it can also read your open files, search
+            Ask about the text you are working on: feedback, ideas, wording. With “Attach” on, each message includes
+            the selection, or the whole focused file if nothing is selected; the line under the message box shows which. Chats are saved as you go; History lists them. With “Agent” on, it can also read your open files, search
             the workspace and suggest edits, which appear in the editor for you to accept or reject.
           </p>
         )}
-        {chat.turns.map((turn, index) => (
+        {!showHistory && chat.turns.map((turn, index) => (
           <div key={index} className={`ai-chat-turn ai-chat-${turn.role}`}>
             {turn.role === 'user' ? (
               <>
@@ -434,7 +441,7 @@ function AiChat({ workspace, profileId, top, onReadAloud }: { workspace: AiWorks
                   {turn.status === 'cancelled' && ' · stopped'}
                 </span>
                 {turn.parts.map((part, partIndex) => part.type === 'text'
-                  ? <div key={partIndex} className="ai-text" {...{ [READ_TEXT]: '' }}>{part.text}</div>
+                  ? <AiMarkdown key={partIndex} text={part.text} />
                   : <div key={partIndex} className={`ai-chat-tool${part.isError ? ' status-error' : ''}`}>↳ {part.summary}</div>)}
                 {turn.status === 'running' && turn.provenance && turn.parts.at(-1)?.type !== 'text' && <span className="ai-chat-meta">{turn.notice ?? 'Working…'}</span>}
                 {turn.status === 'error' && turn.error && <p className="lexical-message status-error">{turn.error}</p>}
@@ -458,18 +465,24 @@ function AiChat({ workspace, profileId, top, onReadAloud }: { workspace: AiWorks
             }
           }}
         />
+        {attach && (
+          <div className={`ai-chat-attachment ai-chat-attachment-${attachment.kind}`}
+            title={attachment.kind === 'none' ? undefined : `${attachment.kind === 'selection' ? 'The selected text' : 'The whole file'} is sent with each message${attachment.detail ? ` (${attachment.detail})` : ''}. Select text in the editor to send only that.`}>
+            <span className="ai-chat-attachment-label">{attachment.label}</span>
+            {attachment.detail && <span className="ai-chat-attachment-detail">{attachment.detail}</span>}
+          </div>
+        )}
         <div className="ai-chat-controls">
           <div className="ai-chat-options">
             <label className="ai-chat-attach" title="Send the selection, or the whole focused file, with each message">
               <input type="checkbox" checked={attach} onChange={(event) => setAttach(event.target.checked)} />
-              Attach focused text
+              {attachment.kind === 'selection' ? 'Attach selection' : attachment.kind === 'file' ? 'Attach whole file' : 'Attach focused text'}
             </label>
             <label className="ai-chat-attach" title="Let the model read open files, search the workspace and suggest edits (Claude or an OpenAI-style model; Settings → Routing → Agent)">
               <input type="checkbox" checked={agent} onChange={(event) => setAgent(event.target.checked)} />
               Agent
             </label>
           </div>
-          {chat.turns.length > 0 && <button type="button" className="link-button" onClick={() => chatStore.clear()}>New chat</button>}
           {busy
             ? <button type="button" onClick={() => chatStore.cancel()}>Stop</button>
             : <button type="submit" className="primary" disabled={!draft.trim()}>Send</button>}
@@ -497,4 +510,35 @@ function MetricsTable({ metrics }: { metrics: TextMetrics }) {
       ))}
     </dl>
   )
+}
+
+/**
+ * What "Attach" would send now, kept current as the selection or focused file changes.
+ * Reads after the editor settles (selection changes, typing, clicks), not on every keystroke.
+ */
+function useAttachment(workspace: AiWorkspace): ChatAttachment {
+  const read = () => chatAttachment(workspace.readActive(), workspace.focus?.label ?? null)
+  const [attachment, setAttachment] = useState(read)
+  const refresh = useEffectEvent(() => setAttachment(read()))
+  const focusLabel = workspace.focus?.label
+
+  useEffect(() => {
+    let timer = 0
+    const update = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(refresh, 200)
+    }
+    update()
+    document.addEventListener('selectionchange', update)
+    document.addEventListener('keyup', update)
+    document.addEventListener('mouseup', update)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('selectionchange', update)
+      document.removeEventListener('keyup', update)
+      document.removeEventListener('mouseup', update)
+    }
+  }, [focusLabel])
+
+  return attachment
 }

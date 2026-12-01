@@ -13,6 +13,8 @@ export interface Settings {
   ai: AiConfig
   /** Base URL for the OpenAI-compatible provider (not secret; its key is stored encrypted). */
   compatBaseUrl: string
+  /** Where Ollama listens; empty means its default on this computer. */
+  ollamaUrl: string
   /** Appearance and export defaults, from the Settings dialog. */
   preferences: Preferences
 }
@@ -29,6 +31,7 @@ export function parseSettings(raw: unknown): Settings {
     lexiconDir: optionalPath('lexiconDir'),
     ai: normalizeAiConfig(value.ai),
     compatBaseUrl: optionalPath('compatBaseUrl') ?? '',
+    ollamaUrl: optionalPath('ollamaUrl') ?? '',
     preferences: normalizePreferences(value.preferences),
   }
 }

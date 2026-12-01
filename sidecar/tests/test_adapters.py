@@ -18,7 +18,6 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from verdandi_ai.ai_types import ChatMessage, GenerateRequest, Profile, ProviderError, ToolSpec
 from verdandi_ai.providers.claude import FALLBACK_BETA, ClaudeProvider
 from verdandi_ai.providers.gemini import GeminiProvider
-from verdandi_ai.providers.local_hf import LocalHFProvider
 from verdandi_ai.providers.openai_chat import compat_provider, openai_provider
 
 REQUEST = GenerateRequest(
@@ -223,15 +222,6 @@ def test_gemini_maps_errors_and_safety_stops(server: str) -> None:
     with pytest.raises(ProviderError) as safety:
         collect(provider, Profile("gem", "gemini", "unsafe"))
     assert safety.value.kind == "refusal"
-
-
-def test_local_provider_reports_why_it_is_unavailable() -> None:
-    no_torch = LocalHFProvider(lambda: {"state": "ready", "installed": False, "cuda_available": False, "error": None})
-    assert no_torch.health().detail == "PyTorch not installed"
-    with pytest.raises(ProviderError) as error:
-        list(no_torch.stream(REQUEST, Profile("qwen", "local_hf", "")))
-    assert error.value.kind == "unavailable"
-    assert no_torch.loaded_models() == []
 
 
 def test_claude_reports_tool_calls_and_replays_its_own_turn_unchanged(server: str) -> None:

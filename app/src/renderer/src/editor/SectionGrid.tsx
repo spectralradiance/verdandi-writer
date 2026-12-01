@@ -1,12 +1,12 @@
 import type { ChangeSet } from '@codemirror/state'
 import type { EditorView, KeyBinding } from '@codemirror/view'
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Ellipsis, PanelRightClose, PanelRightOpen, Rows3, X } from 'lucide-react'
-import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Ellipsis, Layers as LayersIcon, PanelRightClose, PanelRightOpen, Rows3, X } from 'lucide-react'
+import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { suggestEdits } from '../../../shared/diff'
 import { type Layer, layerLabel } from '../../../shared/layers'
 import type { LayerNames } from '../../../shared/notes'
-import { besideLayer, type DocumentView, matchesFilter } from '../../../shared/views'
+import { besideLayer, type DocumentView, matchesFilter, placeLayer } from '../../../shared/views'
 import { DropdownMenu, type MenuItem } from '../menu'
 import type { FindQuery } from './find'
 import { GalleryCell } from './GalleryCell'
@@ -23,8 +23,10 @@ import {
  * A section's other layers open from the button by its name, one section at a
  * time: the document slides into the left column and the layers fill the right
  * one, a tab for each, staying in view as the document scrolls. The tab chosen
- * last opens next time (the view's `beside`). A bar stays over the rows as they
- * scroll, naming the section being read (a menu to jump to another).
+ * last opens next time (the view's `beside`). A bar stays over the left column as
+ * the rows scroll: a tab for each layer, choosing the one every row shows first,
+ * and (when headings in the text name the sections) the section being read, with
+ * a menu to jump to another.
  *
  * The view (see shared/views.ts) also decides which sections show: some can be
  * hidden or collapsed to their name, a filter on their fields leaves others out,
@@ -105,8 +107,9 @@ export function kindLabel(kind: CellKind): string {
   return layerLabel(kind)
 }
 
-function placeholderFor(kind: CellKind): string {
-  if (kind === 'output') return 'Write here…'
+function placeholderFor(kind: CellKind): string | undefined {
+  // An empty section shows only its name (and takes little room) until it is clicked.
+  if (kind === 'output') return undefined
   if (kind === 'notes') return 'Notes for this section…'
   return `${kindLabel(kind)} for this section…`
 }
@@ -810,7 +813,7 @@ export function SectionGrid({
   // Which section is at the top, under the bar, as the rows scroll (or change).
   useEffect(() => {
     const element = grid.current
-    if (!element || pageMode) return
+    if (!element) return
     let frame = 0
     const update = () => {
       frame = 0
@@ -852,8 +855,10 @@ export function SectionGrid({
   const jumpItems: MenuItem[] = meta.rows.flatMap((rowMeta, index): MenuItem[] => (
     visible[index] ? [{ label: rowMeta.title ?? 'Before the first section', checked: rowMeta.key === reading, onClick: () => scrollToSection(rowMeta.key) }] : []
   ))
+  /** Makes `kind` the layer every section shows first; the one that was takes its place beside. */
+  const choosePrimary = (kind: CellKind) => changeView((current) => placeLayer(current, kind, { at: 'primary' }))
   /** Shows `kind` for the open section, and remembers it for the next one opened. */
-  const chooseTab = (kind: CellKind) => changeView((current) => (current.beside === kind ? current : { ...current, beside: kind }))
+  const chooseTab =(kind: CellKind) => changeView((current) => (current.beside === kind ? current : { ...current, beside: kind }))
   /** Arrow keys, Home and End move between the panel's tabs, choosing each as they go (one tab stop). */
   const tabKeys = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
@@ -913,9 +918,31 @@ export function SectionGrid({
 
   return (
     <div className={classes} ref={grid}>
-      {showBar && (
-        <div className="section-bar" ref={bar}>
-          <div className="section-bar-reading section-bar-column">
+      <div ref={columns} className={`section-columns${open ? ' side-open' : ''}`}
+        style={{ '--main-share': `${view.primaryWidth}fr`, '--side-share': `${sideShare}fr` } as CSSProperties}
+        onTransitionEnd={(event) => {
+          if (event.target === event.currentTarget && !open) setPanelId(null)
+        }}>
+      <div className="section-main">
+      <div className="section-bar" ref={bar}>
+        <div className="section-side-tabs section-main-tabs" role="tablist" aria-label="Focus layer: the one each section shows first" onKeyDown={tabKeys}>
+          {kinds.map((kind) => (
+            <button key={kind} type="button" role="tab" className="section-tab"
+              aria-selected={kind === primary} tabIndex={kind === primary ? 0 : -1}
+              title={`Each section’s ${kindLabel(kind).toLowerCase()} first`}
+              onClick={() => choosePrimary(kind)}>
+              {kindLabel(kind)}
+            </button>
+          ))}
+          {onManageLayers && !readOnly && (
+            <button type="button" className="icon-button section-tabs-manage" onClick={onManageLayers}
+              aria-label="Manage layers" title="Add, rename or delete this document’s layers">
+              <LayersIcon size={13} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        {showBar && (
+          <div className="section-bar-reading">
             {jumpItems.length > 0 ? (
               <DropdownMenu items={jumpItems} trigger={(
                 <button type="button" className="section-bar-title" title="The section you are reading · choose one to go to it" aria-label={`Reading ${readingTitle}. Go to another section`}>
@@ -927,14 +954,8 @@ export function SectionGrid({
               <span className="section-bar-title">{readingTitle}</span>
             )}
           </div>
-        </div>
-      )}
-      <div ref={columns} className={`section-columns${open ? ' side-open' : ''}`}
-        style={{ '--main-share': `${view.primaryWidth}fr`, '--side-share': `${sideShare}fr` } as CSSProperties}
-        onTransitionEnd={(event) => {
-          if (event.target === event.currentTarget && !open) setPanelId(null)
-        }}>
-      <div className="section-main">
+        )}
+      </div>
       {pageMode && pageIndex >= 0 ? (
         <nav className="section-page-nav" aria-label="Section page">
           <button type="button" className="link-button" onClick={() => changeView((current) => ({ ...current, page: null }))}
@@ -1094,6 +1115,12 @@ function Cell({ id, kind, initialText, props }: { id: number; kind: CellKind; in
 
 const noop = () => {}
 
+/** An editor whose text is empty: CodeMirror draws one line holding only a <br>. */
+function emptyEditor(content: Element): boolean {
+  const lines = content.querySelectorAll('.cm-line')
+  return lines.length === 1 && !lines[0].textContent
+}
+
 /** The open section's layer in the right column. */
 function SideCell({ id, kind, initialText, cell }: { id: number; kind: CellKind; initialText: () => string; cell: (kind: CellKind) => CellProps }) {
   return <Cell id={id} kind={kind} initialText={initialText} props={cell(kind)} />
@@ -1178,6 +1205,21 @@ function SectionRow({
     return () => observer.disconnect()
   }, [awake])
   const sectionName = title ?? 'Before the first section'
+  /**
+   * An empty section shrinks to its name (styles.css, "An empty section"); a click
+   * on the name or the space under it puts the cursor in its text, which opens it for typing. Whether
+   * it is empty is read from the editor itself, so text arriving any way (typing, undo, an AI draft,
+   * a change on disk) opens it.
+   */
+  const openEmpty = (event: ReactMouseEvent) => {
+    const body = primaryBody.current
+    if (!body || (event.target as Element).closest('button, input, a, [role="menu"], .cm-editor')) return
+    const content = body.querySelector<HTMLElement>('.cm-content')
+    if (content ? !emptyEditor(content) : body.textContent?.trim()) return
+    event.preventDefault()
+    if (content) content.focus()
+    else setAwake(true)
+  }
 
   // How tall the primary side's text is, for the secondary side when the two are stacked.
   useLayoutEffect(() => {
@@ -1244,6 +1286,7 @@ function SectionRow({
         'section-row', sideShown ? '' : 'secondary-hidden', layers?.open ? 'layers-open' : '', title === null ? 'section-preamble' : '',
         nameLine ? 'has-name-line' : '', collapsed ? 'collapsed' : '',
       ].filter(Boolean).join(' ')}
+      onMouseDown={collapsed ? undefined : openEmpty}
       style={style}
       data-section={sectionName}
       data-row={id}

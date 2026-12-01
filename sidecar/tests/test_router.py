@@ -156,7 +156,7 @@ class Probe:
 
 def test_run_endpoint_streams_server_sent_events() -> None:
     token = "t" * 64
-    app = create_app(token, gpu_probe=Probe(), torch_probe=Probe(), env={}, providers=providers())  # type: ignore[arg-type]
+    app = create_app(token, gpu_probe=Probe(), env={}, providers=providers())  # type: ignore[arg-type]
     body = {
         "task": "synthesize",
         "system": "be brief",

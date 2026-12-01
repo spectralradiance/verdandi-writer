@@ -11,6 +11,4 @@ google-genai>=2.25,<3
 httpx>=0.27.0
 pytest>=8.0.0
 
-# PyTorch and the local-model stack are installed by scripts/setup-sidecar.ps1:
-# torch from the CUDA wheel index (PyPI's Windows build is CPU-only), then
-# requirements-local.txt.
+# Local models run in Ollama (verdandi_ai/providers/ollama.py), which the app talks to over HTTP.

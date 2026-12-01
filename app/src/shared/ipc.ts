@@ -16,15 +16,6 @@ export interface GpuStatus {
   error: string | null
 }
 
-export interface TorchStatus {
-  state: 'pending' | 'ready'
-  installed: boolean | null
-  version: string | null
-  cuda_available: boolean
-  cuda_version: string | null
-  error: string | null
-}
-
 export interface ProviderStatus {
   id: string
   label: string
@@ -42,12 +33,48 @@ export interface SidecarHealth {
   pid: number
   uptime_s: number
   gpu: GpuStatus
-  torch: TorchStatus
   providers: ProviderStatus[]
-  models_loaded: string[]
 }
 
-export type SidecarState = 'stopped' | 'starting' | 'online' | 'error' | 'installing'
+/** A model Ollama has on disk (app/src/main/ollama.ts). */
+export interface OllamaModel {
+  name: string
+  sizeBytes: number
+  modifiedAt: string
+  family: string | null
+  /** As Ollama states it, e.g. "8.2B". */
+  parameterSize: string | null
+  /** e.g. "Q4_K_M". */
+  quantization: string | null
+  format: string | null
+  /** The most the model can take, in tokens. */
+  contextLength: number | null
+  /** e.g. completion, tools, thinking, vision, embedding. */
+  capabilities: string[]
+  /** Set while the model is in memory. */
+  loaded: { vramBytes: number; sizeBytes: number; expiresAt: string | null } | null
+}
+
+export interface OllamaStatus {
+  url: string
+  reachable: boolean
+  version: string | null
+  error: string | null
+  models: OllamaModel[]
+  /** Downloads in progress, by model name. */
+  pulling: OllamaPullProgress[]
+}
+
+export interface OllamaPullProgress {
+  name: string
+  status: string
+  completed: number | null
+  total: number | null
+  state: 'running' | 'done' | 'error' | 'cancelled'
+  error?: string
+}
+
+export type SidecarState = 'stopped' | 'starting' | 'online' | 'error'
 
 export interface SidecarStatus {
   state: SidecarState
@@ -57,6 +84,15 @@ export interface SidecarStatus {
 }
 
 /** What the menu bar asks the window to do (the same things its shortcuts do). */
+/** The height of the window's title bar, in CSS pixels: the page's bar and the system's window buttons. */
+export const TITLE_BAR_HEIGHT = 38
+
+/** CSS colors (`#rrggbb` or `rgb()`) for the window buttons the system draws over the title bar. */
+export interface TitleBarColors {
+  color: string
+  symbolColor: string
+}
+
 export type MenuCommand = 'settings' | 'toggleSidebar' | 'search' | 'words' | 'ai' | 'toggleLive' | 'focus'
 
 export interface WorkspaceState {
@@ -183,10 +219,12 @@ export interface LexiconEntry {
   note: string
 }
 
+import type { ChatSummary, SavedChat } from './chat'
+import type { HfModel, HfVariant } from './localModels'
 import type { FieldChange, Layer, LayerChange } from './layers'
 import type { StyleMetrics, StylePoint } from './analysis'
 import type { SavedView } from './views'
-import type { AiConfig, AiEvent, AiMessage, AiRunRequest, AiSettingsState, SecretName } from './ai'
+import type { AiConfig, AiEvent, AiMessage, AiMode, AiRunRequest, AiSettingsState, SecretName } from './ai'
 import type { Preferences } from './preferences'
 
 export interface SearchHit {
@@ -299,8 +337,6 @@ export interface VerdandiApi {
     getLogs(): Promise<string[]>
     restart(): Promise<void>
     stop(): Promise<void>
-    /** Installs PyTorch from a CUDA wheel index (see shared/torch.ts), restarting the server around it. */
-    installTorch(index: string): Promise<void>
     onStatus(listener: (status: SidecarStatus) => void): () => void
   }
   workspace: {
@@ -311,6 +347,15 @@ export interface VerdandiApi {
     onChanged(listener: (state: WorkspaceState) => void): () => void
     /** A command chosen in the menu bar. */
     onMenuCommand(listener: (command: MenuCommand) => void): () => void
+  }
+  /** The window's own title bar, drawn by the page (the system draws only its window buttons). */
+  window: {
+    /** `process.platform`: macOS keeps its menu at the top of the screen and its window buttons on the left. */
+    platform: string
+    /** Opens the app menu (File, Edit, View) at a point in the page, under the title bar's menu button. */
+    showMenu(x: number, y: number): void
+    /** Colors the system's window buttons to match the title bar (Windows and Linux). */
+    setTitleBarColors(colors: TitleBarColors): void
   }
   files: {
     read(path: string, options?: { allowMissing?: boolean }): Promise<TextDocument>
@@ -380,6 +425,10 @@ export interface VerdandiApi {
   ai: {
     settings(): Promise<AiSettingsState>
     saveConfig(config: AiConfig): Promise<AiSettingsState>
+    /** Changes only the mode, leaving profiles and routing as stored. */
+    setMode(mode: AiMode): Promise<AiSettingsState>
+    /** Called whenever the AI settings are saved, from any view. */
+    onSettings(listener: (state: AiSettingsState) => void): () => void
     /** Stores (or with null, clears) an API key; the AI server restarts to pick it up. */
     setKey(name: SecretName, value: string | null): Promise<AiSettingsState>
     setCompatBaseUrl(url: string): Promise<AiSettingsState>
@@ -390,7 +439,32 @@ export interface VerdandiApi {
     /** Fills a task's prompt template, so a conversation can resend exactly what was sent. */
     render(task: AiRunRequest['task'], variables: Record<string, string>): Promise<{ system: string; messages: AiMessage[] }>
     onEvent(listener: (runId: string, event: AiEvent) => void): () => void
-    unloadLocal(): Promise<void>
+  }
+  /** The AI panel's saved chats (app/src/main/chatHistory.ts). */
+  chats: {
+    /** Newest first. */
+    list(): Promise<ChatSummary[]>
+    load(id: string): Promise<SavedChat | null>
+    /** Returns the chat's summary, or null when it has no messages yet (and so isn't kept). */
+    save(chat: Pick<SavedChat, 'id' | 'createdAt' | 'turns' | 'transcript'>): Promise<ChatSummary | null>
+    remove(id: string): Promise<void>
+  }
+  /** Models in Ollama, managed through its API from the main process. */
+  ollama: {
+    status(): Promise<OllamaStatus>
+    /** Starts downloading a model; progress arrives through onPull. */
+    pull(name: string): Promise<void>
+    cancelPull(name: string): Promise<void>
+    remove(name: string): Promise<void>
+    /** Frees the model's memory now; Ollama loads it again on next use. */
+    unload(name: string): Promise<void>
+    /** Where Ollama listens; the AI server restarts to pick it up. */
+    setUrl(url: string): Promise<AiSettingsState>
+    onPull(listener: (progress: OllamaPullProgress) => void): () => void
+    /** GGUF models on Hugging Face matching the words, most downloaded first. */
+    searchHf(query: string): Promise<HfModel[]>
+    /** A Hugging Face repository's compression levels and sizes. */
+    hfVariants(repo: string): Promise<HfVariant[]>
   }
   stats: {
     document(file: string): Promise<DocumentStats>
@@ -429,7 +503,6 @@ export const IPC = {
   sidecarLogs: 'sidecar:logs',
   sidecarRestart: 'sidecar:restart',
   sidecarStop: 'sidecar:stop',
-  sidecarInstallTorch: 'sidecar:install-torch',
   sidecarStatusChanged: 'sidecar:status-changed',
   workspaceGet: 'workspace:get',
   workspaceAddRoot: 'workspace:add-root',
@@ -445,6 +518,8 @@ export const IPC = {
   foldersRead: 'folders:read',
   workspaceChanged: 'workspace:changed',
   menuCommand: 'menu:command',
+  windowMenu: 'window:menu',
+  windowTitleBar: 'window:title-bar',
   foldersCreate: 'folders:create',
   foldersRename: 'folders:rename',
   documentsCreate: 'documents:create',
@@ -468,6 +543,8 @@ export const IPC = {
   lexiconRemove: 'lexicon:remove',
   aiSettings: 'ai:settings',
   aiSaveConfig: 'ai:save-config',
+  aiSetMode: 'ai:set-mode',
+  aiSettingsChanged: 'ai:settings-changed',
   aiSetKey: 'ai:set-key',
   aiSetCompatBaseUrl: 'ai:set-compat-base-url',
   aiOpenPrompts: 'ai:open-prompts',
@@ -475,7 +552,19 @@ export const IPC = {
   aiCancel: 'ai:cancel',
   aiRender: 'ai:render',
   aiEvent: 'ai:event',
-  aiUnloadLocal: 'ai:unload-local',
+  chatsList: 'chats:list',
+  chatsLoad: 'chats:load',
+  chatsSave: 'chats:save',
+  chatsRemove: 'chats:remove',
+  ollamaStatus: 'ollama:status',
+  ollamaPull: 'ollama:pull',
+  ollamaCancelPull: 'ollama:cancel-pull',
+  ollamaRemove: 'ollama:remove',
+  ollamaUnload: 'ollama:unload',
+  ollamaSetUrl: 'ollama:set-url',
+  ollamaPullProgress: 'ollama:pull-progress',
+  ollamaSearchHf: 'ollama:search-hf',
+  ollamaHfVariants: 'ollama:hf-variants',
   statsDocument: 'stats:document',
   statsSetGoal: 'stats:set-goal',
   statsDaily: 'stats:daily',

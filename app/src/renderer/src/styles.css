@@ -215,8 +215,99 @@ button[aria-pressed='true'] {
 .shell {
   display: grid;
   grid-template-columns: 260px 1fr;
-  grid-template-rows: 1fr 28px;
+  grid-template-rows: auto minmax(0, 1fr) 28px;
   height: 100%;
+}
+
+/* The window's title bar: the menu and pane toggles, the open document's name and buttons.
+   Its empty parts drag the window; the system's window buttons sit over its right end
+   (Windows, Linux: the titlebar-area variables leave room for them) or its left (macOS). */
+.titlebar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 0 calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 6px) 0 6px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 13px;
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.titlebar-mac {
+  padding-left: 80px;
+}
+
+.titlebar button,
+.titlebar [role='button'] {
+  -webkit-app-region: no-drag;
+}
+
+/* The bar's buttons: icons with no frame until hovered; on, they take the accent's color. */
+.titlebar button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 30px;
+  height: 28px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.titlebar button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  color: var(--text);
+}
+
+.titlebar button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+.titlebar button.tool-button-flag {
+  color: var(--accent);
+}
+
+/* The document's name, in the middle; it gives way first when the window narrows. */
+.titlebar-title {
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 12px;
+}
+
+.titlebar-title .document-title {
+  flex: 0 1 auto;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.titlebar-title .document-name {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.titlebar-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+/* A thin line between the document's buttons and the panel toggle after them. */
+.titlebar-actions:not(:empty) {
+  margin-right: 4px;
+  padding-right: 6px;
+  border-right: 1px solid var(--border);
 }
 
 .shell-focus {
@@ -234,11 +325,21 @@ button[aria-pressed='true'] {
   border-right: 1px solid var(--border);
 }
 
+/* The panels' tab rows (this one, the layer tabs over the document, and the right
+   panel's) line up under the title bar, each as tall as --tab-row. */
+.shell {
+  --tab-row: 36px;
+}
+
 .sidebar-header {
   display: flex;
-  align-items: center;
+  flex: none;
+  align-items: stretch;
   justify-content: space-between;
-  padding: 10px 10px 6px 14px;
+  box-sizing: border-box;
+  height: var(--tab-row);
+  padding: 0 6px 0 8px;
+  border-bottom: 1px solid var(--border);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.06em;
@@ -408,10 +509,10 @@ button[aria-pressed='true'] {
   min-height: 0;
 }
 
-/* The find box (Ctrl+F): floating in the document's top right corner, under its header. */
+/* The find box (Ctrl+F): floating in the document’s top right corner, under its layer tabs. */
 .find-box {
   position: absolute;
-  top: 54px;
+  top: 44px;
   right: 22px;
   z-index: 30;
   display: flex;
@@ -532,14 +633,6 @@ button[aria-pressed='true'] {
   opacity: 0.5;
 }
 
-.document-header {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--border);
-}
-
 .document-title {
   display: flex;
   flex: 1;
@@ -583,11 +676,6 @@ button[aria-pressed='true'] {
 .save-conflict,
 .save-error {
   color: var(--bad);
-}
-
-.mode-toggles {
-  display: flex;
-  gap: 8px;
 }
 
 .banner {
@@ -671,8 +759,7 @@ button[aria-pressed='true'] {
   background: var(--ok);
 }
 
-.dot-starting,
-.dot-installing {
+.dot-starting {
   background: var(--warn);
 }
 
@@ -1391,6 +1478,109 @@ button[aria-pressed='true'] {
   white-space: pre-wrap;
 }
 
+/* A model's reply as Markdown: compact spacing for a narrow panel. */
+.ai-markdown {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.ai-markdown > :first-child {
+  margin-top: 0;
+}
+
+.ai-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.ai-markdown :is(p, ul, ol, pre, blockquote, table, hr) {
+  margin: 0 0 0.7em;
+}
+
+.ai-markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1em 0 0.4em;
+  font-family: var(--font-ui);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.ai-markdown h1 { font-size: 1.25em; }
+.ai-markdown h2 { font-size: 1.15em; }
+.ai-markdown h3 { font-size: 1.05em; }
+.ai-markdown :is(h4, h5, h6) { font-size: 1em; }
+
+.ai-markdown :is(ul, ol) {
+  padding-left: 1.4em;
+}
+
+.ai-markdown ul { list-style: disc; }
+.ai-markdown ol { list-style: decimal; }
+.ai-markdown li > :is(ul, ol) { margin-bottom: 0; }
+.ai-markdown li + li { margin-top: 0.2em; }
+
+.ai-markdown li:has(> input[type='checkbox']) {
+  list-style: none;
+  margin-left: -1.2em;
+}
+
+.ai-markdown a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.ai-markdown blockquote {
+  padding-left: 0.8em;
+  color: var(--muted);
+  border-left: 3px solid var(--quote-bar);
+}
+
+.ai-markdown code {
+  padding: 0.1em 0.3em;
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  background: var(--surface);
+  border-radius: 3px;
+}
+
+.ai-markdown pre {
+  padding: 8px 10px;
+  overflow-x: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.ai-markdown pre code {
+  padding: 0;
+  font-size: 12px;
+  white-space: pre;
+  background: none;
+}
+
+.ai-markdown table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  border-collapse: collapse;
+}
+
+.ai-markdown :is(th, td) {
+  padding: 3px 8px;
+  text-align: left;
+  border: 1px solid var(--border);
+}
+
+.ai-markdown th {
+  font-weight: 600;
+  background: var(--surface);
+}
+
+.ai-markdown hr {
+  border: none;
+  border-top: 1px solid var(--border);
+}
+
 .ai-metrics {
   margin: 0;
   font-size: 12px;
@@ -1501,6 +1691,8 @@ button.primary {
   inset: 0;
   z-index: 20;
   display: grid;
+  /* One cell the size of the screen: without it the row grows with a tall dialog's content and pushes the dialog off screen. */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   padding: 24px;
   background: rgb(0 0 0 / 0.45);
@@ -1663,6 +1855,104 @@ button.primary {
   white-space: nowrap;
 }
 
+/* AI settings → Local models (Ollama) */
+.ollama-models td {
+  white-space: nowrap;
+}
+
+/* Hugging Face names (hf.co/owner/repo:quant) are long; let them wrap instead of widening the tab. */
+.ollama-models td:first-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.ollama-models .settings-cell-actions button + button {
+  margin-left: 4px;
+}
+
+.ollama-pull {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+}
+
+.ollama-pull progress {
+  flex: 1;
+  max-width: 220px;
+}
+
+.settings-minorhead {
+  margin: 12px 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.model-list td {
+  vertical-align: middle;
+}
+
+.model-list td:first-child {
+  white-space: nowrap;
+}
+
+.fit-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid currentcolor;
+  border-radius: 8px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.fit-fits {
+  color: var(--ok);
+}
+
+.fit-tight {
+  color: var(--warn);
+}
+
+.fit-too-big {
+  color: var(--bad);
+}
+
+.fit-no-gpu {
+  color: var(--muted);
+}
+
+.hf-results {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hf-results > li {
+  padding: 4px 0;
+  border-top: 1px solid var(--border);
+}
+
+.hf-results .model-list {
+  margin: 4px 0 4px 18px;
+  width: calc(100% - 18px);
+}
+
+.hf-result-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.hf-result-head .link-button {
+  font-weight: 600;
+}
+
+.hf-result-head a {
+  margin-left: auto;
+  font-size: 12px;
+}
+
 .test-button {
   display: inline-flex;
   gap: 6px;
@@ -1701,6 +1991,10 @@ button.primary {
 .sidebar-tabs {
   display: flex;
   gap: 2px;
+}
+
+.sidebar-header > .icon-button {
+  align-self: center;
 }
 
 .sidebar-tabs button {
@@ -2215,24 +2509,29 @@ button.primary {
   border-left: none;
 }
 
+/* Underlined, as the sidebar's and the document's tabs are. */
 .side-tabs {
   display: flex;
+  flex: none;
   align-items: stretch;
   gap: 2px;
-  padding: 6px 8px 0;
+  box-sizing: border-box;
+  height: var(--tab-row);
+  padding: 0 8px;
   border-bottom: 1px solid var(--border);
+  font-size: 12px;
 }
 
 .side-tabs button[role='tab'] {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 12px 7px;
+  padding: 0 10px;
   color: var(--muted);
   background: transparent;
-  border: 1px solid transparent;
-  border-bottom: none;
-  border-radius: 5px 5px 0 0;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
 }
 
 .side-tabs button[role='tab']:hover {
@@ -2241,14 +2540,7 @@ button.primary {
 
 .side-tabs button[aria-selected='true'] {
   color: var(--text);
-  background: var(--bg);
-  border-color: var(--border);
-  margin-bottom: -1px;
-}
-
-.side-close {
-  margin-left: auto;
-  align-self: center;
+  border-bottom-color: var(--accent);
 }
 
 .side-rail {
@@ -2256,7 +2548,7 @@ button.primary {
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  padding-top: 8px;
+  padding-top: 4px;
   background: var(--surface);
   border-left: 1px solid var(--border);
 }
@@ -2322,13 +2614,6 @@ button.primary {
   display: flex;
   gap: 4px;
   margin-left: auto;
-}
-
-.ai-server-install {
-  display: inline-flex;
-  gap: 6px;
-  margin-left: 10px;
-  vertical-align: middle;
 }
 
 .ai-server .facts {
@@ -2657,16 +2942,15 @@ body.resizing {
   background: var(--bg);
 }
 
-/* Over the rows as they scroll: the section being read. */
+/* Over the left column as the rows scroll: the section being read, and the layer tabs. */
 .section-bar {
   position: sticky;
   top: -8px;
-  z-index: 6;
+  z-index: 8;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: stretch;
   margin-top: -8px;
-  border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--bg) 92%, transparent);
   backdrop-filter: blur(6px);
   font-family: var(--font-ui);
@@ -2678,7 +2962,8 @@ body.resizing {
   display: flex;
   align-items: center;
   min-width: 0;
-  padding: 0 10px 0 18px;
+  padding: 3px 10px 3px 18px;
+  border-bottom: 1px solid var(--border);
 }
 
 .section-bar-title {
@@ -2711,11 +2996,8 @@ button.section-bar-title:hover {
   background: var(--surface);
 }
 
-.section-bar-reading {
-  grid-column: 1;
-}
-
-/* The tabs over an open section's other layers, in its panel. */
+/* The tabs over the document (which layer every section shows first), and over an
+   open section's other layers in its panel. */
 .section-side-tabs {
   display: flex;
   align-items: stretch;
@@ -2734,21 +3016,17 @@ button.section-bar-title:hover {
   color: var(--muted);
 }
 
-/* The focus layer's dropdown in the document header: its icon, its name. */
-.focus-layer-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  width: auto;
-  max-width: 220px;
-  padding: 0 8px;
+/* The layer tabs over the document: as tall as the other panels' tab rows. */
+.section-main-tabs {
+  box-sizing: border-box;
+  min-height: var(--tab-row);
 }
 
-.focus-layer-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
+/* After the document's layer tabs: add, rename or delete layers. */
+.section-tabs-manage {
+  align-self: center;
+  margin-left: 4px;
+  color: var(--muted);
 }
 
 /* A layer with nothing in it for this section. */
@@ -2813,9 +3091,10 @@ button.section-bar-title:hover {
 
 .section-side {
   position: sticky;
-  /* Sticky offsets count from inside the grid's 8px top padding, as the bar's does. */
-  top: calc(var(--bar-height, 0px) - 8px);
-  height: calc(var(--view-height, 100vh) - var(--bar-height, 0px));
+  /* Sticky offsets count from inside the grid's 8px top padding, as the bar's does
+     (the bar is over the left column only). */
+  top: -8px;
+  height: var(--view-height, 100vh);
   min-width: 0;
   overflow: hidden;
   border-left: 1px solid transparent;
@@ -2948,7 +3227,23 @@ button.section-bar-title:hover {
   grid-template-columns: var(--row-columns, minmax(0, 1fr) minmax(0, 1fr));
 }
 
-/* The section whose layers are open in the right column. */
+/* The section whose layers are open in the right column: tinted, with a bar down its edge. */
+.section-row.layers-open {
+  --row-bg: color-mix(in srgb, var(--accent) 7%, var(--bg));
+  background: var(--row-bg);
+}
+
+/* Over the section's sticky name line (z-index 6), under the bar (8). */
+.section-row.layers-open::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 7;
+  width: 3px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
 .section-row.layers-open .section-name {
   color: var(--accent);
 }
@@ -3059,11 +3354,11 @@ button.section-bar-title:hover {
 /* A section's name stays at the top while its section is on screen (the next one's pushes it off). */
 .section-main > .section-row > .section-name-line {
   position: sticky;
-  /* Sticky offsets count from inside the grid's 8px top padding. */
-  top: -8px;
+  /* Sticky offsets count from inside the grid's 8px top padding; under the bar. */
+  top: calc(var(--bar-height, 0px) - 8px);
   z-index: 6;
   padding-bottom: 6px;
-  background: var(--bg);
+  background: var(--row-bg, var(--bg));
 }
 
 .section-name-jump {
@@ -3475,3 +3770,135 @@ h5.section-name, h6.section-name { font-size: 1em; color: var(--muted); }
 /* A list layer first: the document as one outline, each section's name over its items. */
 .section-grid.primary-list .section-name-line { padding-top: 8px; }
 
+
+/* AI chat: what "Attach" will send, under the message box */
+.ai-chat-attachment {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  min-width: 0;
+  margin: 4px 0 2px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.ai-chat-attachment-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ai-chat-attachment-file .ai-chat-attachment-label {
+  font-weight: 600;
+}
+
+.ai-chat-attachment-selection .ai-chat-attachment-label {
+  font-style: italic;
+}
+
+.ai-chat-attachment-none .ai-chat-attachment-label {
+  color: var(--muted);
+}
+
+.ai-chat-attachment-detail {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* AI chat: the bar above the conversation (History, title, New chat) and the saved-chats list */
+.ai-chat-bar {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.ai-chat-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ai-chat-bar > .link-button:last-child {
+  margin-left: auto;
+}
+
+.chat-history ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-history li {
+  display: flex;
+  align-items: center;
+  border-top: 1px solid var(--border);
+}
+
+.chat-history li.chat-history-current {
+  background: var(--surface);
+}
+
+.chat-history-open {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 4px;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.chat-history-open:disabled {
+  cursor: default;
+}
+
+.chat-history-open:not(:disabled):hover .chat-history-title {
+  text-decoration: underline;
+}
+
+.chat-history-title,
+.chat-history-meta {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.chat-history-meta {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.chat-history-filter {
+  width: 100%;
+  margin-bottom: 6px;
+}
+
+.chat-history-delete {
+  padding: 2px 8px;
+  color: var(--muted);
+  font-size: 16px;
+}
+
+/* An empty section: only its name, until it is clicked (SectionGrid.tsx, openEmpty).
+   CodeMirror draws an empty text as one line holding only a <br>. */
+.section-row:has(> .section-primary:not(:focus-within) .cm-content > .cm-line:only-child > br:only-child),
+.section-row:has(> .section-primary .cell-asleep:empty) {
+  cursor: text;
+}
+
+.section-primary:not(:focus-within):has(.cm-content > .cm-line:only-child > br:only-child) > .cell-body,
+.section-primary:has(.cell-asleep:empty) > .cell-body {
+  height: 8px;
+  overflow: hidden;
+}

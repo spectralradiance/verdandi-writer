@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils } from 'electron'
 
-import type { AiEvent } from '../shared/ai'
-import { type DailyWords, type DictionaryDownload, IPC, type VerdandiApi, type SearchStatus, type MenuCommand, type SidecarStatus, type WorkspaceState } from '../shared/ipc'
+import type { AiEvent, AiSettingsState } from '../shared/ai'
+import { type DailyWords, type DictionaryDownload, IPC, type OllamaPullProgress, type VerdandiApi, type SearchStatus, type MenuCommand, type SidecarStatus, type WorkspaceState } from '../shared/ipc'
 
 const api: VerdandiApi = {
   preferences: {
@@ -13,7 +13,6 @@ const api: VerdandiApi = {
     getLogs: () => ipcRenderer.invoke(IPC.sidecarLogs),
     restart: () => ipcRenderer.invoke(IPC.sidecarRestart),
     stop: () => ipcRenderer.invoke(IPC.sidecarStop),
-    installTorch: (index) => ipcRenderer.invoke(IPC.sidecarInstallTorch, index),
     onStatus: (listener) => {
       const handler = (_event: IpcRendererEvent, status: SidecarStatus): void => listener(status)
       ipcRenderer.on(IPC.sidecarStatusChanged, handler)
@@ -40,6 +39,11 @@ const api: VerdandiApi = {
         ipcRenderer.removeListener(IPC.menuCommand, handler)
       }
     },
+  },
+  window: {
+    platform: process.platform,
+    showMenu: (x, y) => ipcRenderer.send(IPC.windowMenu, x, y),
+    setTitleBarColors: (colors) => ipcRenderer.send(IPC.windowTitleBar, colors),
   },
   files: {
     read: (path, options) => ipcRenderer.invoke(IPC.filesRead, path, options),
@@ -97,6 +101,14 @@ const api: VerdandiApi = {
   ai: {
     settings: () => ipcRenderer.invoke(IPC.aiSettings),
     saveConfig: (config) => ipcRenderer.invoke(IPC.aiSaveConfig, config),
+    setMode: (mode) => ipcRenderer.invoke(IPC.aiSetMode, mode),
+    onSettings: (listener) => {
+      const handler = (_event: IpcRendererEvent, state: AiSettingsState): void => listener(state)
+      ipcRenderer.on(IPC.aiSettingsChanged, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC.aiSettingsChanged, handler)
+      }
+    },
     setKey: (name, value) => ipcRenderer.invoke(IPC.aiSetKey, name, value),
     setCompatBaseUrl: (url) => ipcRenderer.invoke(IPC.aiSetCompatBaseUrl, url),
     openPrompts: () => ipcRenderer.invoke(IPC.aiOpenPrompts),
@@ -110,7 +122,29 @@ const api: VerdandiApi = {
         ipcRenderer.removeListener(IPC.aiEvent, handler)
       }
     },
-    unloadLocal: () => ipcRenderer.invoke(IPC.aiUnloadLocal),
+  },
+  chats: {
+    list: () => ipcRenderer.invoke(IPC.chatsList),
+    load: (id) => ipcRenderer.invoke(IPC.chatsLoad, id),
+    save: (chat) => ipcRenderer.invoke(IPC.chatsSave, chat),
+    remove: (id) => ipcRenderer.invoke(IPC.chatsRemove, id),
+  },
+  ollama: {
+    status: () => ipcRenderer.invoke(IPC.ollamaStatus),
+    pull: (name) => ipcRenderer.invoke(IPC.ollamaPull, name),
+    cancelPull: (name) => ipcRenderer.invoke(IPC.ollamaCancelPull, name),
+    remove: (name) => ipcRenderer.invoke(IPC.ollamaRemove, name),
+    unload: (name) => ipcRenderer.invoke(IPC.ollamaUnload, name),
+    setUrl: (url) => ipcRenderer.invoke(IPC.ollamaSetUrl, url),
+    searchHf: (query) => ipcRenderer.invoke(IPC.ollamaSearchHf, query),
+    hfVariants: (repo) => ipcRenderer.invoke(IPC.ollamaHfVariants, repo),
+    onPull: (listener) => {
+      const handler = (_event: IpcRendererEvent, progress: OllamaPullProgress): void => listener(progress)
+      ipcRenderer.on(IPC.ollamaPullProgress, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC.ollamaPullProgress, handler)
+      }
+    },
   },
   stats: {
     document: (folder) => ipcRenderer.invoke(IPC.statsDocument, folder),

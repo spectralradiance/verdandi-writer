@@ -1,13 +1,11 @@
 """Hardware and runtime probes reported by /health.
 
 GPU facts come from nvidia-smi so they are available without PyTorch installed and
-reflect memory used by every process, not just this one. The PyTorch probe runs once
-in a background thread because importing torch takes several seconds.
+reflect memory used by every process, Ollama's included.
 """
 
 from __future__ import annotations
 
-import importlib.util
 import shutil
 import subprocess
 import threading
@@ -78,45 +76,3 @@ class GpuProbe:
                 self._cached_at = now
             return self._cached
 
-
-class TorchProbe:
-    """Detects PyTorch and CUDA support once, off the request path."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._result: dict[str, Any] = {
-            "state": "pending",
-            "installed": None,
-            "version": None,
-            "cuda_available": False,
-            "cuda_version": None,
-            "error": None,
-        }
-        self._started = False
-
-    def start(self) -> None:
-        with self._lock:
-            if self._started:
-                return
-            self._started = True
-        threading.Thread(target=self._run, name="torch-probe", daemon=True).start()
-
-    def snapshot(self) -> dict[str, Any]:
-        with self._lock:
-            return dict(self._result)
-
-    def _run(self) -> None:
-        result: dict[str, Any] = {"state": "ready", "installed": False, "version": None,
-                                  "cuda_available": False, "cuda_version": None, "error": None}
-        if importlib.util.find_spec("torch") is not None:
-            result["installed"] = True
-            try:
-                import torch
-
-                result["version"] = torch.__version__
-                result["cuda_available"] = bool(torch.cuda.is_available())
-                result["cuda_version"] = torch.version.cuda
-            except Exception as exc:  # a broken install must not take down the sidecar
-                result["error"] = f"{type(exc).__name__}: {exc}"
-        with self._lock:
-            self._result = result
