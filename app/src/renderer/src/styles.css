@@ -2852,16 +2852,15 @@ body.resizing {
   background: var(--bg);
 }
 
-/* Over the rows as they scroll: the section being read. */
+/* Over the left column as the rows scroll: the section being read, and the layer tabs. */
 .section-bar {
   position: sticky;
   top: -8px;
-  z-index: 6;
+  z-index: 8;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: stretch;
   margin-top: -8px;
-  border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--bg) 92%, transparent);
   backdrop-filter: blur(6px);
   font-family: var(--font-ui);
@@ -2873,7 +2872,7 @@ body.resizing {
   display: flex;
   align-items: center;
   min-width: 0;
-  padding: 0 10px 0 18px;
+  padding: 6px 10px 0 18px;
 }
 
 .section-bar-title {
@@ -2906,11 +2905,8 @@ button.section-bar-title:hover {
   background: var(--surface);
 }
 
-.section-bar-reading {
-  grid-column: 1;
-}
-
-/* The tabs over an open section's other layers, in its panel. */
+/* The tabs over the document (which layer every section shows first), and over an
+   open section's other layers in its panel. */
 .section-side-tabs {
   display: flex;
   align-items: stretch;
@@ -2929,21 +2925,11 @@ button.section-bar-title:hover {
   color: var(--muted);
 }
 
-/* The focus layer's dropdown in the document header: its icon, its name. */
-.focus-layer-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  width: auto;
-  max-width: 220px;
-  padding: 0 8px;
-}
-
-.focus-layer-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
+/* After the document's layer tabs: add, rename or delete layers. */
+.section-tabs-manage {
+  align-self: center;
+  margin-left: 4px;
+  color: var(--muted);
 }
 
 /* A layer with nothing in it for this section. */
@@ -3008,9 +2994,10 @@ button.section-bar-title:hover {
 
 .section-side {
   position: sticky;
-  /* Sticky offsets count from inside the grid's 8px top padding, as the bar's does. */
-  top: calc(var(--bar-height, 0px) - 8px);
-  height: calc(var(--view-height, 100vh) - var(--bar-height, 0px));
+  /* Sticky offsets count from inside the grid's 8px top padding, as the bar's does
+     (the bar is over the left column only). */
+  top: -8px;
+  height: var(--view-height, 100vh);
   min-width: 0;
   overflow: hidden;
   border-left: 1px solid transparent;
@@ -3143,7 +3130,23 @@ button.section-bar-title:hover {
   grid-template-columns: var(--row-columns, minmax(0, 1fr) minmax(0, 1fr));
 }
 
-/* The section whose layers are open in the right column. */
+/* The section whose layers are open in the right column: tinted, with a bar down its edge. */
+.section-row.layers-open {
+  --row-bg: color-mix(in srgb, var(--accent) 7%, var(--bg));
+  background: var(--row-bg);
+}
+
+/* Over the section's sticky name line (z-index 6), under the bar (8). */
+.section-row.layers-open::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 7;
+  width: 3px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
 .section-row.layers-open .section-name {
   color: var(--accent);
 }
@@ -3254,11 +3257,11 @@ button.section-bar-title:hover {
 /* A section's name stays at the top while its section is on screen (the next one's pushes it off). */
 .section-main > .section-row > .section-name-line {
   position: sticky;
-  /* Sticky offsets count from inside the grid's 8px top padding. */
-  top: -8px;
+  /* Sticky offsets count from inside the grid's 8px top padding; under the bar. */
+  top: calc(var(--bar-height, 0px) - 8px);
   z-index: 6;
   padding-bottom: 6px;
-  background: var(--bg);
+  background: var(--row-bg, var(--bg));
 }
 
 .section-name-jump {

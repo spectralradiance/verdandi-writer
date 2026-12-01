@@ -579,7 +579,6 @@ export function DocumentPane({
         )}
         {loaded && view && mode !== 'convert' && (
           <ViewControls
-            layers={loaded.document.layers ?? [NOTES_LAYER]}
             view={view}
             onView={changeView}
             saved={loaded.document.folder ? savedViews : null}
@@ -597,7 +596,6 @@ export function DocumentPane({
               setActiveView(null)
             }}
             onFilter={() => setDialog('filter')}
-            onManageLayers={loaded.document.folder ? () => setDialog('layers') : undefined}
           />
         )}
         {loaded && mode !== 'convert' && (
