@@ -73,7 +73,6 @@ export class AiBridge {
       system,
       messages,
       max_tokens: request.maxTokens ?? 8192,
-      mode: request.mode ?? config.mode,
       profile_id: request.profileId ?? null,
       profile_only: request.profileOnly === true,
       profiles: config.profiles.map(({ id, provider, model, params }) => ({ id, provider, model, params })),

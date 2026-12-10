@@ -25,8 +25,13 @@ export class SecretStore {
     this.stored = this.load()
   }
 
-  status(): { name: SecretName; set: boolean }[] {
-    return SECRET_NAMES.map((name) => ({ name, set: Boolean(this.stored[name]) }))
+  /** Whether each key is stored, and whether it can be decrypted (only readable keys reach the sidecar). */
+  status(): { name: SecretName; set: boolean; unreadable: boolean }[] {
+    return SECRET_NAMES.map((name) => {
+      const stored = Boolean(this.stored[name])
+      const readable = stored && this.decrypt(name) !== null
+      return { name, set: readable, unreadable: stored && !readable }
+    })
   }
 
   set(name: SecretName, value: string | null): void {
@@ -45,15 +50,21 @@ export class SecretStore {
   env(): Record<string, string> {
     const env: Record<string, string> = {}
     for (const name of SECRET_NAMES) {
-      const encrypted = this.stored[name]
-      if (!encrypted) continue
-      try {
-        env[name] = this.cipher.decrypt(Buffer.from(encrypted, 'base64'))
-      } catch {
-        // Encrypted by another user or machine: treat as unset.
-      }
+      const value = this.decrypt(name)
+      if (value !== null) env[name] = value
     }
     return env
+  }
+
+  /** The key's value, or null when none is stored or it was encrypted by another user, machine or profile. */
+  private decrypt(name: SecretName): string | null {
+    const encrypted = this.stored[name]
+    if (!encrypted) return null
+    try {
+      return this.cipher.decrypt(Buffer.from(encrypted, 'base64'))
+    } catch {
+      return null
+    }
   }
 
   private load(): Partial<Record<SecretName, string>> {

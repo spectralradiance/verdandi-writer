@@ -100,7 +100,6 @@ def create_app(
             tools=tuple(ToolSpec(tool.name, tool.description, tool.input_schema) for tool in body.tools),
         )
         config = RoutingConfig(
-            mode=body.mode,
             profiles=tuple(Profile(p.id, p.provider, p.model, dict(p.params)) for p in body.profiles),
             routing={task: tuple(ids) for task, ids in body.routing.items()},
         )

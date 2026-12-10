@@ -130,7 +130,7 @@ Set up providers under **⚙ AI settings**:
 - **Keys** — Anthropic, OpenAI, Gemini, and an optional OpenAI-compatible host (base URL + key; works for OpenRouter-style hosts or LM Studio's local server). Keys are encrypted with Windows (DPAPI) and passed only to the local AI server.
 - **Local models** — models in [Ollama](https://ollama.com): see below.
 - **Models** — profiles (provider + model id). Claude defaults to `claude-opus-5`; OpenAI/Gemini/compatible profiles need a model id. **Test** checks one profile with no fallback.
-- **Routing** — the order each task tries models in. **Local / Hybrid / Cloud** filters that list; unavailable models are skipped, and a model that fails before writing anything falls back to the next.
+- **Routing** — the order each task tries models in. Models that are not set up are skipped, and a model that fails before writing anything falls back to the next.
 - **Prompts** — each task's prompt is an editable Markdown file. In `chat.md` the part above `=== user ===` is the system prompt (with `{{document}}`, `{{section}}` and `{{context}}`), and `{{message}}` is the message you type; earlier turns are sent before it. `agent.md` works the same way for agent mode, but keep its system part free of placeholders: it is resent unchanged with every step.
 
 ### Local models with Ollama

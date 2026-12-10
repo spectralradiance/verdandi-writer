@@ -56,8 +56,8 @@ PROFILES = (
 )
 
 
-def config(mode: str = "hybrid", routing: dict[str, tuple[str, ...]] | None = None) -> RoutingConfig:
-    return RoutingConfig(mode=mode, profiles=PROFILES, routing=routing or {  # type: ignore[arg-type]
+def config(routing: dict[str, tuple[str, ...]] | None = None) -> RoutingConfig:
+    return RoutingConfig(profiles=PROFILES, routing=routing or {
         "synthesize": ("claude-main", "gemini-alt", "qwen-local"),
         "lexical": ("qwen-local", "claude-main"),
     })
@@ -73,11 +73,9 @@ def types_of(events: list[StreamEvent]) -> list[str]:
     return [event["type"] for event in events]
 
 
-def test_mode_filters_candidates() -> None:
+def test_candidates_follow_the_routing_order() -> None:
     registry = providers()
-    assert [p.id for p in candidates("synthesize", config("hybrid"), registry)] == ["claude-main", "gemini-alt", "qwen-local"]
-    assert [p.id for p in candidates("synthesize", config("cloud"), registry)] == ["claude-main", "gemini-alt"]
-    assert [p.id for p in candidates("synthesize", config("local"), registry)] == ["qwen-local"]
+    assert [p.id for p in candidates("synthesize", config(), registry)] == ["claude-main", "gemini-alt", "qwen-local"]
 
 
 def test_override_goes_first_and_unknown_tasks_use_default() -> None:
@@ -135,7 +133,7 @@ def test_nothing_available_ends_with_an_error() -> None:
     events = list(run("synthesize", REQUEST, config(), down))
     assert types_of(events) == ["error"]
     assert "claude-main" in events[0]["message"]
-    assert types_of(list(run("synthesize", REQUEST, config("local", {"synthesize": ("claude-main",)}), providers()))) == ["error"]
+    assert types_of(list(run("synthesize", REQUEST, config({"synthesize": ("no-such-profile",)}), providers()))) == ["error"]
 
 
 def test_status_kinds() -> None:
@@ -161,7 +159,6 @@ def test_run_endpoint_streams_server_sent_events() -> None:
         "task": "synthesize",
         "system": "be brief",
         "messages": [{"role": "user", "content": "hi"}],
-        "mode": "cloud",
         "profiles": [{"id": p.id, "provider": p.provider, "model": p.model} for p in PROFILES],
         "routing": {"synthesize": ["claude-main", "gemini-alt"]},
     }
@@ -182,7 +179,7 @@ def test_tool_runs_skip_providers_without_tool_support() -> None:
     registry = providers(cloud_b=tooled)
     assert [p.id for p in candidates("synthesize", config(), registry, needs_tools=True)] == ["gemini-alt"]
     request = GenerateRequest(system="", messages=(ChatMessage("user", "hi"),), tools=(ToolSpec("t", "a tool", {"type": "object"}),))
-    events = list(run("synthesize", request, config("local"), registry))
+    events = list(run("synthesize", request, config({"synthesize": ("qwen-local",)}), registry))
     assert events[-1]["kind"] == "unavailable" and "tool support" in events[-1]["message"]
 
 

@@ -111,3 +111,15 @@ export function formatMinutes(minutes: number): string {
   const rest = rounded % 60
   return rest ? `${hours} h ${rest} min` : `${hours} h`
 }
+
+/** One layer of a document as Markdown, section by section under its title: what the AI review reads. */
+export function layerMarkdown(text: string, names: LayerNames, layer: string): string {
+  return splitSections(text, names)
+    .map((section) => {
+      const content = layerText(section, layer, names).trim()
+      if (!content) return ''
+      return section.title === null ? content : `## ${section.title}\n\n${content}`
+    })
+    .filter(Boolean)
+    .join('\n\n')
+}

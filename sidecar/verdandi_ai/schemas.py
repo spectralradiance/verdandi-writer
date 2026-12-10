@@ -70,7 +70,6 @@ class RunRequest(BaseModel):
     messages: list[RunMessage] = Field(min_length=1)
     max_tokens: int = Field(default=4096, ge=1, le=128_000)
     temperature: float | None = Field(default=None, ge=0, le=2)
-    mode: Literal["local", "cloud", "hybrid"] = "hybrid"
     profile_id: str | None = None
     # Use only profile_id, with no fallback (connection tests).
     profile_only: bool = False

@@ -1,7 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react'
 
-import type { AiEvent, AiMode, AiSettingsState, AiTask } from '../../shared/ai'
-import { PROVIDERS } from '../../shared/ai'
+import type { AiEvent, AiSettingsState, AiTask } from '../../shared/ai'
 import { chatTitle } from '../../shared/chat'
 import type { SidecarStatus } from '../../shared/ipc'
 import { describeMetrics, measureText, type TextMetrics } from '../../shared/readability'
@@ -10,6 +9,7 @@ import { AiMarkdown } from './AiMarkdown'
 import { ReadAloudMenu } from './ReadAloud'
 import { READ_ROOT, type ReadingSource } from './readingSources'
 import { AiServerLine } from './AiServer'
+import type { AiPage } from './AiSettings'
 import type { AgentHost } from './agentTools'
 import { chatAttachment, type ChatAttachment } from './chatAttachment'
 import { chatStore } from './chatStore'
@@ -100,18 +100,13 @@ const WORD_INSTRUCTIONS = [
   { id: 'theme', label: 'Fits the theme', text: 'Prefer words that suit the theme and imagery of the paragraph.' },
 ] as const
 
-const MODES: { id: AiMode; label: string; title: string }[] = [
-  { id: 'local', label: 'Local', title: 'Only the model on this computer; nothing leaves the machine' },
-  { id: 'hybrid', label: 'Hybrid', title: 'Each task uses its routing order (Settings → Routing)' },
-  { id: 'cloud', label: 'Cloud', title: 'Only cloud providers' },
-]
-
 type PanelView = 'tools' | 'chat'
 
 interface AiPanelProps {
   workspace: AiWorkspace
   status: SidecarStatus | null
-  onOpenSettings: () => void
+  /** Opens Settings at one of its AI pages. */
+  onOpenSettings: (page: AiPage) => void
   /** Reads rendered replies aloud (from the right-click menu). */
   onReadAloud?: (source: ReadingSource) => void
 }
@@ -200,13 +195,9 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud }: AiPa
 
   const analyze = () => {
     const active = workspace.readActive()
-    if (!active) {
-      setMessage('Click into a document first.')
-      return
-    }
-    const text = active.selection.trim() || active.text
-    if (!text.trim()) {
-      setMessage('There is no text to analyze.')
+    const text = active?.selection.trim() ?? ''
+    if (!active || !text) {
+      setMessage('Select a passage first. For a whole document, open its statistics: they have an AI review.')
       return
     }
     const metrics = measureText(text)
@@ -216,15 +207,6 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud }: AiPa
       text,
       metrics: describeMetrics(metrics),
     }, { metrics })
-  }
-
-  const analyzeStructure = () => {
-    const outline = workspace.outline
-    if (!outline) {
-      setMessage('Open a document of sections to analyze its structure.')
-      return
-    }
-    void start('structure', { document: outline.title, outline: outline.markdown() }, {})
   }
 
   const suggestWords = () => {
@@ -242,22 +224,14 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud }: AiPa
     setViewState(next)
   }
 
-  const setMode = (mode: AiMode) => {
-    void window.verdandi.ai.setMode(mode).then(setSettings)
-  }
-
   const configured = (providerId: string) => providers.find((provider) => provider.id === providerId)?.configured ?? false
-  const mode = settings?.config.mode ?? 'hybrid'
-  const profiles = (settings?.config.profiles ?? []).filter((profile) => {
-    const kind = PROVIDERS.find((provider) => provider.id === profile.provider)?.kind
-    return mode === 'hybrid' || (mode === 'local' ? kind === 'local' : kind === 'cloud')
-  })
+  const profiles = settings?.config.profiles ?? []
   const running = run?.status === 'running'
   const provenance = run?.start
     ? `${run.start.provider_label} · ${run.start.model || 'default model'}${run.start.fallback ? ' · fallback' : ''}`
     : ''
 
-  const serverLine = <AiServerLine status={status} onOpen={onOpenSettings} />
+  const serverLine = <AiServerLine status={status} onOpen={() => onOpenSettings('ai-server')} />
   const modelField = (
     <label className="ai-field">
       Model
@@ -274,23 +248,14 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud }: AiPa
 
   return (
     <div className="lexical-panel ai-panel" aria-label="AI">
-      <header className="lexical-header ai-header">
-        <div className="segmented" role="group" aria-label="AI mode">
-          {MODES.map((option) => (
-            <button key={option.id} type="button" aria-pressed={mode === option.id} title={option.title} onClick={() => setMode(option.id)}>
-              {option.label}
-            </button>
-          ))}
-        </div>
-        <button type="button" className="icon-button ai-settings-button" onClick={onOpenSettings} title="AI settings: keys, models, routing, prompts" aria-label="AI settings"><Settings size={14} aria-hidden="true" /> Settings</button>
-      </header>
-
-      <div className="lexical-tabs" role="tablist" aria-label="AI view">
+      <div className="lexical-tabs ai-tabs" role="tablist" aria-label="AI view">
         {(['tools', 'chat'] as const).map((id) => (
           <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)}>
             {id === 'tools' ? 'Tools' : 'Chat'}
           </button>
         ))}
+        <button type="button" className="icon-button ai-settings-button" onClick={() => onOpenSettings('ai-profiles')}
+          title="AI settings: server, keys, models, routing, prompts" aria-label="AI settings"><Settings size={14} aria-hidden="true" /></button>
       </div>
 
       {view === 'chat' ? (
@@ -306,12 +271,9 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud }: AiPa
               title="Write this section’s output from its notes; the changes appear in the editor as suggestions to accept or reject">
               Draft output from notes
             </button>
-            <button type="button" onClick={analyze} disabled={running} title="Selection, or the whole focused file">
-              Analyze
-            </button>
-            <button type="button" onClick={analyzeStructure} disabled={running || !workspace.outline}
-              title="Order, balance and gaps across every section, from the document’s outline, sizes and opening lines">
-              Analyze structure
+            <button type="button" onClick={analyze} disabled={running}
+              title="Editorial feedback on the selected passage: tone, clarity, readability and style. For a whole document, see Statistics → AI review">
+              Feedback on selection
             </button>
             <div className="ai-word-row">
               <button type="button" onClick={suggestWords} disabled={running} title="For the word at the cursor">Word choice</button>

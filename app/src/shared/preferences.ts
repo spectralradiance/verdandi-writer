@@ -1,4 +1,4 @@
-// App-wide preferences edited in the Settings dialog: appearance and export defaults.
+// App-wide preferences edited in the Settings dialog: appearance, spelling and export defaults.
 
 export type ThemeChoice = 'system' | 'light' | 'dark'
 
@@ -8,6 +8,10 @@ export const PALETTES = [
   { id: 'parchment', label: 'Parchment', light: ['#f5eedc', '#3b3226', '#8a5a2b'], dark: ['#1e1a15', '#e8dfcc', '#d9a35f'] },
   { id: 'slate', label: 'Slate', light: ['#eceff4', '#2e3440', '#4a6a9b'], dark: ['#242933', '#e5e9f0', '#88a8d8'] },
   { id: 'mono', label: 'Mono', light: ['#ffffff', '#111111', '#111111'], dark: ['#121212', '#eeeeee', '#eeeeee'] },
+  // High contrast: pure black on white, and white on black.
+  { id: 'ink', label: 'Ink', light: ['#ffffff', '#000000', '#0000c8'], dark: ['#000000', '#ffffff', '#ffd400'] },
+  // Blue on white, and gold on black: heraldry's azure and or.
+  { id: 'blazon', label: 'Blazon', light: ['#ffffff', '#14306e', '#1f4fbf'], dark: ['#000000', '#e6be5a', '#ffd97a'] },
 ] as const
 
 export type PaletteId = (typeof PALETTES)[number]['id']
@@ -66,8 +70,22 @@ export interface ExportPreferences {
   margins: Margins
 }
 
+export interface SpellingPreferences {
+  /** Underline misspelled words as you type, and offer corrections on right-click. */
+  enabled: boolean
+  /**
+   * Spell-checker languages as BCP 47 tags (`en-US`, `de-DE`); empty follows the system's language.
+   * macOS ignores this and picks the language from the text.
+   */
+  languages: string[]
+}
+
+/** The most spelling languages kept at once; each one slows checking a little. */
+export const MAX_SPELLING_LANGUAGES = 5
+
 export interface Preferences {
   appearance: Appearance
+  spelling: SpellingPreferences
   export: ExportPreferences
 }
 
@@ -80,6 +98,10 @@ export const DEFAULT_PREFERENCES: Preferences = {
     lineHeight: 1.75,
     textWidth: 820,
     sourceFont: SOURCE_FONTS[0].value,
+  },
+  spelling: {
+    enabled: true,
+    languages: [],
   },
   export: {
     format: 'pdf',
@@ -102,12 +124,23 @@ const clamp = (value: unknown, min: number, max: number, fallback: number) =>
 const fontList = (value: unknown, fallback: string) =>
   typeof value === 'string' && value.trim() && /^[\p{L}\p{N} ,'"().-]+$/u.test(value) && value.length <= 200 ? value.trim() : fallback
 
+const LANGUAGE_TAG = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/
+
+/** Distinct language tags, as many as the checker takes. */
+const languageList = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? [...new Set(value.filter((tag): tag is string => typeof tag === 'string' && LANGUAGE_TAG.test(tag)))].slice(0, MAX_SPELLING_LANGUAGES)
+    : []
+
 const oneOf = <T extends string>(value: unknown, options: readonly T[], fallback: T): T =>
   options.includes(value as T) ? (value as T) : fallback
 
 export function normalizePreferences(raw: unknown): Preferences {
-  const value = (typeof raw === 'object' && raw !== null ? raw : {}) as { appearance?: Partial<Appearance>; export?: Partial<ExportPreferences> }
+  const value = (typeof raw === 'object' && raw !== null ? raw : {}) as {
+    appearance?: Partial<Appearance>; spelling?: Partial<SpellingPreferences>; export?: Partial<ExportPreferences>
+  }
   const a = value.appearance ?? {}
+  const s = value.spelling ?? {}
   const e = value.export ?? {}
   const da = DEFAULT_PREFERENCES.appearance
   const de = DEFAULT_PREFERENCES.export
@@ -120,6 +153,10 @@ export function normalizePreferences(raw: unknown): Preferences {
       lineHeight: clamp(a.lineHeight, 1.2, 2.4, da.lineHeight),
       textWidth: clamp(a.textWidth, 480, 1400, da.textWidth),
       sourceFont: a.sourceFont === 'var(--font-serif)' ? a.sourceFont : fontList(a.sourceFont, da.sourceFont),
+    },
+    spelling: {
+      enabled: typeof s.enabled === 'boolean' ? s.enabled : DEFAULT_PREFERENCES.spelling.enabled,
+      languages: languageList(s.languages),
     },
     export: {
       format: oneOf(e.format, ['pdf', 'html', 'md'], de.format),

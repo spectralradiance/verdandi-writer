@@ -10,7 +10,6 @@ import { isSingleWord, matchCase, sentenceAround, wordAt } from '../../../shared
 import { toggleWrap } from './commands'
 import { markSpeech, speechExtension } from './speechMark'
 import { findExtension, type FindQuery, type FindResult, findStep, replaceEvery, replaceStep, setFindQuery } from './find'
-import { dictionaryHover } from './dictionaryHover'
 import { documentTitle } from './documentTitle'
 import { focusMode as focusModeExtension } from './focusMode'
 import { documentPath, imageFolder as imageFolderFacet, livePreview } from './livePreview'
@@ -285,7 +284,6 @@ export function MarkdownEditor({
         })))),
         EditorView.contentAttributes.of({ spellcheck: 'true', autocorrect: 'off', autocapitalize: 'off' }),
         placeholder ? placeholderText(placeholder) : [],
-        dictionaryHover,
         keymap.of([
           { key: 'Mod-s', preventDefault: true, run: () => { handleSave(); return true } },
           { key: 'Mod-b', run: toggleWrap('**') },

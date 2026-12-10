@@ -6,6 +6,7 @@ import { formatMinutes, layerOverview, layerTable } from '../../shared/layerStat
 import { kindLabel } from './editor/SectionGrid'
 import { Modal } from './Modal'
 import { StatsCompare } from './StatsCompare'
+import { StatsReview } from './StatsReview'
 import { StatsTerms } from './StatsTerms'
 import { StylePanel } from './StylePanel'
 import { errorMessage } from './target'
@@ -20,12 +21,14 @@ interface StatsDialogProps {
   layerNames: string[] | null
   /** The layer shown first: the document's focus layer. */
   focusLayer: string
+  /** The document's outline as Markdown, for the AI review of its structure (null without sections). */
+  outline: string | null
   /** Jumps to a section's heading (1-based line). */
   onOpenSection: (line: number) => void
   onClose: () => void
 }
 
-type Tab = 'overview' | 'style' | 'compare' | 'terms' | 'layers'
+type Tab = 'overview' | 'style' | 'compare' | 'terms' | 'layers' | 'review'
 
 /** Words on a page: a double-spaced manuscript page, and a printed paperback page. */
 const MANUSCRIPT_PAGE = 250
@@ -64,13 +67,15 @@ function DailyChart({ days }: { days: DailyWords[] }) {
  * any other from the picker. Counts and vocabulary are worked out here from the
  * text; the goal, the daily words and the text's style history come from the app.
  */
-export function StatsDialog({ path, title, text, layerNames, focusLayer, onOpenSection, onClose }: StatsDialogProps) {
+export function StatsDialog({ path, title, text, layerNames, focusLayer, outline, onOpenSection, onClose }: StatsDialogProps) {
   const [stats, setStats] = useState<DocumentStats | null>(null)
   const [days, setDays] = useState<DailyWords[]>([])
   const [goal, setGoal] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>('overview')
   const [layer, setLayer] = useState(focusLayer)
+  const [reviewed, setReviewed] = useState(false)
+  if (tab === 'review' && !reviewed) setReviewed(true)
 
   useEffect(() => {
     window.verdandi.stats.document(path).then((result) => {
@@ -111,9 +116,9 @@ export function StatsDialog({ path, title, text, layerNames, focusLayer, onOpenS
         <button type="button" className="icon-button" onClick={onClose} aria-label="Close"><X size={14} aria-hidden="true" /></button>
       </header>
       <nav className="lexical-tabs" role="tablist">
-        {(['overview', 'style', 'compare', 'terms', 'layers'] as const).map((id) => (
+        {(['overview', 'style', 'compare', 'terms', 'layers', 'review'] as const).map((id) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
-            {{ overview: label, style: 'Vocabulary and grammar', compare: 'Compare', terms: 'Terms', layers: 'All layers' }[id]}
+            {{ overview: label, style: 'Vocabulary and grammar', compare: 'Compare', terms: 'Terms', layers: 'All layers', review: 'AI review' }[id]}
           </button>
         ))}
       </nav>
@@ -124,6 +129,10 @@ export function StatsDialog({ path, title, text, layerNames, focusLayer, onOpenS
           <StatsCompare key={layer} text={text} layerNames={layerNames} layer={layer}
             others={choices.filter((name) => name !== layer)} onOpenSection={onOpenSection} />
         )}
+        {/* Kept mounted once opened, so a review carries on while other tabs are looked at. */}
+        <div hidden={tab !== 'review'}>
+          {reviewed && <StatsReview title={title} text={text} layerNames={layerNames} layer={layer} label={label} outline={outline} />}
+        </div>
         {tab === 'terms' && <StatsTerms path={path} text={text} layerNames={layerNames} layer={layer} onOpenSection={onOpenSection} />}
 
         {tab === 'overview' && (
