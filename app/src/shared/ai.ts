@@ -1,6 +1,5 @@
 // AI configuration and run contracts shared by the main process and renderer.
 
-export type AiMode = 'local' | 'cloud' | 'hybrid'
 export type AiProviderId = 'anthropic' | 'openai' | 'gemini' | 'openai_compat' | 'ollama'
 export type AiTask = 'analyze' | 'synthesize' | 'lexical' | 'structure' | 'chat' | 'agent'
 
@@ -21,7 +20,6 @@ export interface AiProfile {
 }
 
 export interface AiConfig {
-  mode: AiMode
   profiles: AiProfile[]
   /** Ordered profile ids per task; the router tries them in order. */
   routing: Record<AiTask | 'default', string[]>
@@ -49,7 +47,6 @@ export const SECRET_NAMES = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_
 export type SecretName = (typeof SECRET_NAMES)[number]
 
 export const DEFAULT_AI_CONFIG: AiConfig = {
-  mode: 'hybrid',
   profiles: [
     { id: 'claude', label: 'Claude Opus 5', provider: 'anthropic', model: 'claude-opus-5', params: {} },
     { id: 'openai', label: 'OpenAI', provider: 'openai', model: '', params: {} },
@@ -104,7 +101,6 @@ export interface AiRunRequest {
   profileId?: string
   /** Use only profileId, never fall back to another model (connection tests). */
   profileOnly?: boolean
-  mode?: AiMode
   maxTokens?: number
   /** File the run is about, recorded in the history. */
   source?: string | null
@@ -124,7 +120,10 @@ export type AiEvent =
 
 export interface AiKeyStatus {
   name: SecretName
+  /** A key is stored and can be decrypted, so the AI server gets it. */
   set: boolean
+  /** A key is stored but cannot be decrypted here (another user, machine or profile): enter it again. */
+  unreadable: boolean
 }
 
 export interface AiSettingsState {
@@ -166,7 +165,6 @@ export function addOllamaProfile(config: AiConfig, model: string, canUseTools: b
 /** Fills in missing pieces of a stored config (new tasks, removed profiles) from the defaults. */
 export function normalizeAiConfig(raw: unknown): AiConfig {
   const value = (typeof raw === 'object' && raw !== null ? raw : {}) as Partial<AiConfig>
-  const mode: AiMode = value.mode === 'local' || value.mode === 'cloud' || value.mode === 'hybrid' ? value.mode : DEFAULT_AI_CONFIG.mode
   const profiles = Array.isArray(value.profiles) && value.profiles.length > 0
     ? value.profiles.filter((profile) => profile && typeof profile.id === 'string' && PROVIDERS.some((p) => p.id === profile.provider))
       .map((profile) => ({ ...profile, label: profile.label || profile.id, model: profile.model ?? '', params: profile.params ?? {} }))
@@ -178,5 +176,5 @@ export function normalizeAiConfig(raw: unknown): AiConfig {
     const list = Array.isArray(stored) ? stored : DEFAULT_AI_CONFIG.routing[task]
     routing[task] = list.filter((id) => ids.has(id))
   }
-  return { mode, profiles, routing }
+  return { profiles, routing }
 }

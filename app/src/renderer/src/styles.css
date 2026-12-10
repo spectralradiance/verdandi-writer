@@ -103,6 +103,47 @@
   --search-match-selected: #ffc83d;
 }
 
+/* Ink: high contrast. Pure black on white; every line and muted tone dark enough to read. */
+:root[data-palette='ink'] {
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --raised: #ffffff;
+  --border: #000000;
+  --text: #000000;
+  --muted: #2b2b2b;
+  --accent: #0000c8;
+  --ok: #005a1e;
+  --warn: #6b4500;
+  --bad: #a30000;
+  --idle: #3a3a3a;
+  --selection: #b8d4ff;
+  --syntax-mark: #3a3a3a;
+  --quote-bar: #000000;
+  --search-match: #ffee00;
+  --search-match-selected: #ffb000;
+  --code-keyword: #6a0080;
+  --code-string: #005a1e;
+  --code-number: #7a3000;
+  --code-function: #0000c8;
+  --code-type: #5a4300;
+  --code-property: #004b6b;
+}
+/* Blazon: deep blue on white (dark: gold on black). */
+:root[data-palette='blazon'] {
+  --bg: #ffffff;
+  --surface: #f2f5fb;
+  --raised: #ffffff;
+  --border: #c3cee6;
+  --text: #14306e;
+  --muted: #4d5f8c;
+  --accent: #1f4fbf;
+  --selection: #d3e0fb;
+  --syntax-mark: #8a9bc4;
+  --quote-bar: #9fb3e0;
+  --search-match: #f6e3a1;
+  --search-match-selected: #e9c75a;
+}
+
 @media (prefers-color-scheme: dark) {
   :root[data-palette='parchment'] {
     --bg: #1e1a15;
@@ -131,6 +172,44 @@
     --quote-bar: #4c5f80;
     --search-match: #5a5230;
     --search-match-selected: #7a6b2c;
+  }
+  :root[data-palette='ink'] {
+    --bg: #000000;
+    --surface: #000000;
+    --raised: #000000;
+    --border: #ffffff;
+    --text: #ffffff;
+    --muted: #d6d6d6;
+    --accent: #ffd400;
+    --ok: #5cff8a;
+    --warn: #ffc94d;
+    --bad: #ff7a7a;
+    --idle: #c4c4c4;
+    --selection: #1f4fa8;
+    --syntax-mark: #c4c4c4;
+    --quote-bar: #ffffff;
+    --search-match: #6b5a00;
+    --search-match-selected: #a68a00;
+    --code-keyword: #ff9dff;
+    --code-string: #8dff9d;
+    --code-number: #ffbe7a;
+    --code-function: #8ccfff;
+    --code-type: #ffe27a;
+    --code-property: #7af0ff;
+  }
+  :root[data-palette='blazon'] {
+    --bg: #000000;
+    --surface: #0f0d08;
+    --raised: #16130b;
+    --border: #4a3e1e;
+    --text: #e6be5a;
+    --muted: #a68c4c;
+    --accent: #ffd97a;
+    --selection: #4a3c14;
+    --syntax-mark: #7d6a3a;
+    --quote-bar: #6b5826;
+    --search-match: #5c4a10;
+    --search-match-selected: #8a6d12;
   }
   :root[data-palette='mono'] {
     --bg: #121212;
@@ -1099,6 +1178,46 @@ button[aria-pressed='true'] {
   color: var(--accent);
 }
 
+/* Settings › Spelling: chosen languages and dictionary words, each with a remove button. */
+.spelling-chips {
+  flex: 1;
+  align-items: center;
+}
+
+.spelling-chips select {
+  flex: 0 1 240px;
+  min-width: 0;
+}
+
+.chip .chip-text {
+  padding: 1px 8px;
+  font-size: 13px;
+  background: var(--raised);
+}
+
+.spelling-languages,
+.spelling-dictionary {
+  align-items: flex-start;
+}
+
+.spelling-dictionary-body {
+  display: grid;
+  flex: 1;
+  gap: 8px;
+  min-width: 0;
+}
+
+.spelling-add {
+  display: flex;
+  gap: 6px;
+  max-width: 320px;
+}
+
+.spelling-words {
+  max-height: 180px;
+  overflow-y: auto;
+}
+
 .lexical-links {
   margin: 0;
   padding: 0;
@@ -1394,30 +1513,6 @@ button[aria-pressed='true'] {
   line-height: var(--text-line-height);
 }
 
-.cm-dictionary-tooltip {
-  max-width: 360px;
-  padding: 6px 10px;
-  font-family: var(--font-ui);
-  font-size: 13px;
-  line-height: 1.45;
-}
-
-.cm-dictionary-heading {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-}
-
-.cm-dictionary-pos,
-.cm-dictionary-ipa {
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.cm-dictionary-tooltip p {
-  margin: 3px 0 0;
-}
-
 /* A standalone editor fills its pane and scrolls itself (stacked editors use autoHeight instead). */
 .editor-host {
   flex: 1;
@@ -1433,20 +1528,6 @@ button[aria-pressed='true'] {
 }
 
 /* AI panel */
-
-.ai-header {
-  gap: 8px;
-}
-
-.ai-header strong {
-  margin-right: auto;
-  padding-left: 4px;
-}
-
-.ai-header .segmented button {
-  padding: 2px 8px;
-  font-size: 12px;
-}
 
 .ai-field {
   display: grid;
@@ -1822,8 +1903,60 @@ button.primary {
 }
 
 .settings {
-  width: min(820px, 100%);
-  height: min(640px, 100%);
+  width: min(980px, 100%);
+  height: min(680px, 100%);
+}
+
+/* Settings: pages listed down the left, grouped (General, AI), and the chosen page beside them. */
+.settings-layout {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.settings-nav {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 14px;
+  width: 168px;
+  padding: 12px 8px;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+}
+
+.settings-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.settings-nav-heading {
+  padding: 0 8px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.settings-nav button {
+  padding: 5px 8px;
+  text-align: left;
+  color: var(--text);
+  background: none;
+  border: none;
+  border-radius: 4px;
+}
+
+.settings-nav button:hover {
+  background: var(--surface);
+}
+
+.settings-nav button[aria-selected='true'] {
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--surface);
 }
 
 .settings-body {
@@ -2606,9 +2739,15 @@ button.primary {
   border-color: var(--border);
 }
 
-.ai-header .ai-settings-button {
+/* The AI panel's settings button, at the end of the Tools / Chat tabs. */
+.ai-tabs {
+  align-items: center;
+}
+
+.lexical-tabs.ai-tabs .ai-settings-button {
   margin-left: auto;
-  font-size: 12px;
+  padding: 3px 5px;
+  border-bottom: none;
 }
 
 /* AI server: a line in the AI panel, and the Server tab of AI settings */
@@ -4019,4 +4158,12 @@ h5.section-name, h6.section-name { font-size: 1em; color: var(--muted); }
 .section-primary:has(.cell-asleep:empty) > .cell-body {
   height: 8px;
   overflow: hidden;
+}
+
+/* Statistics → AI review */
+.stats-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
 }

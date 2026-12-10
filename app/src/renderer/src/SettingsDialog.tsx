@@ -5,9 +5,17 @@ import {
 } from '../../shared/preferences'
 import { X } from 'lucide-react'
 
+import type { SidecarStatus } from '../../shared/ipc'
+import { AI_PAGES, type AiPage, AiSettingsPage } from './AiSettings'
 import { Modal } from './Modal'
+import { SpellingSettings } from './SpellingSettings'
 
-type Tab = 'appearance' | 'export'
+export type SettingsPage = 'appearance' | 'spelling' | 'export' | AiPage
+
+const GROUPS: { label: string; pages: readonly { id: SettingsPage; label: string }[] }[] = [
+  { label: 'General', pages: [{ id: 'appearance', label: 'Appearance' }, { id: 'spelling', label: 'Spelling' }, { id: 'export', label: 'Export' }] },
+  { label: 'AI', pages: AI_PAGES },
+]
 
 interface SettingsDialogProps {
   preferences: Preferences
@@ -16,6 +24,10 @@ interface SettingsDialogProps {
   /** The open document's title, or null when nothing is open to export. */
   exportTitle: string | null
   onExport: () => void
+  /** The AI server's state, for the AI pages. */
+  status: SidecarStatus | null
+  /** The page shown first. */
+  page?: SettingsPage
 }
 
 const THEMES: { id: ThemeChoice; label: string }[] = [
@@ -71,9 +83,9 @@ function Slider({ label, value, min, max, step, unit, onChange }: {
   )
 }
 
-/** App settings: appearance (color scheme, fonts, text size and width) and export defaults. */
-export function SettingsDialog({ preferences, onChange, onClose, exportTitle, onExport }: SettingsDialogProps) {
-  const [tab, setTab] = useState<Tab>('appearance')
+/** App settings: appearance (color scheme, fonts, text size and width), spelling, export defaults, and the AI pages. */
+export function SettingsDialog({ preferences, onChange, onClose, exportTitle, onExport, status, page = 'appearance' }: SettingsDialogProps) {
+  const [tab, setTab] = useState<SettingsPage>(page)
 
   const appearance = (patch: Partial<Appearance>) => onChange({ ...preferences, appearance: { ...preferences.appearance, ...patch } })
   const exporting = (patch: Partial<ExportPreferences>) => onChange({ ...preferences, export: { ...preferences.export, ...patch } })
@@ -86,14 +98,19 @@ export function SettingsDialog({ preferences, onChange, onClose, exportTitle, on
         <h2>Settings</h2>
         <button type="button" className="icon-button" onClick={onClose} aria-label="Close"><X size={14} aria-hidden="true" /></button>
       </header>
-      <nav className="lexical-tabs" role="tablist">
-        {(['appearance', 'export'] as Tab[]).map((id) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
-            {{ appearance: 'Appearance', export: 'Export' }[id]}
-          </button>
+      <div className="settings-layout">
+      <nav className="settings-nav" role="tablist" aria-orientation="vertical">
+        {GROUPS.map((group) => (
+          <div key={group.label} className="settings-nav-group">
+            <span className="settings-nav-heading">{group.label}</span>
+            {group.pages.map(({ id, label }) => (
+              <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{label}</button>
+            ))}
+          </div>
         ))}
       </nav>
       <div className="settings-body">
+        {tab.startsWith('ai-') && <AiSettingsPage status={status} page={tab as AiPage} />}
         {tab === 'appearance' && (
           <div className="settings-section">
             <div className="settings-row">
@@ -135,6 +152,7 @@ export function SettingsDialog({ preferences, onChange, onClose, exportTitle, on
             <p className="lexical-hint">Column width applies to the Column, Output and Notes views. Changes apply as you make them.</p>
           </div>
         )}
+        {tab === 'spelling' && <SpellingSettings spelling={preferences.spelling} onChange={(spelling) => onChange({ ...preferences, spelling })} />}
         {tab === 'export' && (
           <div className="settings-section">
             <div className="settings-row">
@@ -181,6 +199,7 @@ export function SettingsDialog({ preferences, onChange, onClose, exportTitle, on
             <p className="lexical-hint">Font and spacing apply to PDF and HTML; page size and margins to PDF. Markdown exports are plain text.</p>
           </div>
         )}
+      </div>
       </div>
     </Modal>
   )

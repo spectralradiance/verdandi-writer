@@ -96,6 +96,26 @@ export interface TitleBarColors {
 export type MenuCommand = 'settings' | 'toggleSidebar' | 'search' | 'words' | 'ai' | 'toggleLive' | 'focus'
 
 /** The menu items that are switches, and whether each is on. */
+/** What the right-click menu for text offers (textMenu.ts). */
+export interface TextMenuOptions {
+  /** The word or short phrase to open in the dictionary, if any. */
+  word: string | null
+  /** Cut and Paste apply. */
+  editable: boolean
+  /** Something is selected, so Cut and Copy apply. */
+  selection: boolean
+}
+
+/** The spell checker's setup, for the Spelling settings page. */
+export interface SpellingState {
+  /** Languages the checker can use; empty where the system chooses (macOS). */
+  available: string[]
+  /** The language used when none is chosen, if the checker has it. */
+  systemLanguage: string | null
+  /** Words added to the personal dictionary, sorted. */
+  words: string[]
+}
+
 export type MenuState = Partial<Record<'toggleLive' | 'focus', boolean>>
 
 export interface WorkspaceState {
@@ -227,7 +247,7 @@ import type { HfModel, HfVariant } from './localModels'
 import type { FieldChange, Layer, LayerChange } from './layers'
 import type { StyleMetrics, StylePoint } from './analysis'
 import type { SavedView } from './views'
-import type { AiConfig, AiEvent, AiMessage, AiMode, AiRunRequest, AiSettingsState, SecretName } from './ai'
+import type { AiConfig, AiEvent, AiMessage, AiRunRequest, AiSettingsState, SecretName } from './ai'
 import type { Preferences } from './preferences'
 
 export interface SearchHit {
@@ -335,6 +355,14 @@ export interface VerdandiApi {
     get(): Promise<Preferences>
     save(preferences: Preferences): Promise<Preferences>
   }
+  /** The system spell checker that underlines words in editable text. */
+  spelling: {
+    state(): Promise<SpellingState>
+    /** Adds a word to the personal dictionary and returns the dictionary. */
+    addWord(word: string): Promise<string[]>
+    /** Takes a word out of the personal dictionary and returns the dictionary. */
+    removeWord(word: string): Promise<string[]>
+  }
   sidecar: {
     getStatus(): Promise<SidecarStatus>
     getLogs(): Promise<string[]>
@@ -363,6 +391,14 @@ export interface VerdandiApi {
      * Settles when the menu closes.
      */
     showMenu(x: number, y: number, index?: number): Promise<void>
+    /**
+     * Says what the right-click menu for text about to open should offer, or null for no menu.
+     * Call it from the page's contextmenu event without preventing the event: the menu opens on the
+     * browser's own context-menu event, the only one that knows which word the spell checker flagged.
+     */
+    setTextMenu(options: TextMenuOptions | null): void
+    /** Open in dictionary was chosen in the text menu. */
+    onTextMenuDictionary(listener: (word: string) => void): () => void
     /** Ticks the View menu's switches to match the window. */
     setMenuState(state: MenuState): void
     /** Colors the system's window buttons to match the title bar (Windows and Linux). */
@@ -437,7 +473,6 @@ export interface VerdandiApi {
     settings(): Promise<AiSettingsState>
     saveConfig(config: AiConfig): Promise<AiSettingsState>
     /** Changes only the mode, leaving profiles and routing as stored. */
-    setMode(mode: AiMode): Promise<AiSettingsState>
     /** Called whenever the AI settings are saved, from any view. */
     onSettings(listener: (state: AiSettingsState) => void): () => void
     /** Stores (or with null, clears) an API key; the AI server restarts to pick it up. */
@@ -510,6 +545,9 @@ export interface VerdandiApi {
 export const IPC = {
   preferencesGet: 'preferences:get',
   preferencesSave: 'preferences:save',
+  spellingState: 'spelling:state',
+  spellingAddWord: 'spelling:add-word',
+  spellingRemoveWord: 'spelling:remove-word',
   sidecarStatus: 'sidecar:status',
   sidecarLogs: 'sidecar:logs',
   sidecarRestart: 'sidecar:restart',
@@ -530,6 +568,8 @@ export const IPC = {
   workspaceChanged: 'workspace:changed',
   menuCommand: 'menu:command',
   windowMenu: 'window:menu',
+  windowTextMenuContext: 'window:text-menu-context',
+  windowTextMenuDictionary: 'window:text-menu-dictionary',
   windowMenuNames: 'window:menu-names',
   windowMenuState: 'window:menu-state',
   windowTitleBar: 'window:title-bar',
@@ -556,7 +596,6 @@ export const IPC = {
   lexiconRemove: 'lexicon:remove',
   aiSettings: 'ai:settings',
   aiSaveConfig: 'ai:save-config',
-  aiSetMode: 'ai:set-mode',
   aiSettingsChanged: 'ai:settings-changed',
   aiSetKey: 'ai:set-key',
   aiSetCompatBaseUrl: 'ai:set-compat-base-url',

@@ -1,10 +1,9 @@
-"""Task → profile → provider routing with mode filtering and fallback (PLAN.md §2a).
+"""Task → profile → provider routing with fallback (PLAN.md §2a).
 
 The app sends the routing configuration with every request, so the sidecar
 holds no settings of its own. A task's routing entry lists profile ids in
-order of preference; the mode filters them (local = local providers only,
-cloud = remote only, hybrid = all). A profile is skipped when its provider is
-not configured, and the next one is tried when a run fails *before any text
+order of preference. A profile is skipped when its provider is not
+configured, and the next one is tried when a run fails *before any text
 arrived* with a retryable kind of error. Once text has streamed, a failure is
 reported rather than silently restarted on another model.
 """
@@ -13,17 +12,13 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from typing import Literal
-
 from .ai_types import ErrorKind, GenerateRequest, Profile, Provider, ProviderError, StreamEvent
 
-Mode = Literal["local", "cloud", "hybrid"]
 FALLBACK_KINDS: set[ErrorKind] = {"auth", "rate_limit", "unavailable", "refusal"}
 
 
 @dataclass(frozen=True)
 class RoutingConfig:
-    mode: Mode
     profiles: tuple[Profile, ...]
     routing: Mapping[str, tuple[str, ...]]
 
@@ -48,10 +43,6 @@ def candidates(
         provider = providers.get(profile.provider) if profile else None
         if profile is None or provider is None:
             continue
-        if config.mode == "local" and provider.kind != "local":
-            continue
-        if config.mode == "cloud" and provider.kind != "cloud":
-            continue
         if needs_tools and not getattr(provider, "supports_tools", False):
             continue
         chosen.append(profile)
@@ -71,7 +62,7 @@ def run(
     options = candidates(task, config, providers, override, only, needs_tools)
     if not options:
         what = "with tool support (Claude or an OpenAI-style model) " if needs_tools else ""
-        yield {"type": "error", "kind": "unavailable", "message": f"No profile {what}is set up for “{task}” in {config.mode} mode."}
+        yield {"type": "error", "kind": "unavailable", "message": f"No profile {what}is set up for “{task}”."}
         return
 
     problems: list[str] = []

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, safeStorage, shell, type OpenDialogOptions } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, safeStorage, session, shell, type OpenDialogOptions } from 'electron'
 import { existsSync } from 'node:fs'
 import { rm, stat, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
@@ -7,10 +7,13 @@ import { pathToFileURL } from 'node:url'
 
 import { type AiConfig, type AiMessage, type AiRunRequest, type AiSettingsState, DEFAULT_OLLAMA_URL, normalizeAiConfig, SECRET_NAMES, type SecretName } from '../shared/ai'
 import type { SavedChat } from '../shared/chat'
-import { type DictionaryDownload, type DictionaryStatus, type ExportOptions, IPC, LOCAL_FILE_SCHEME, type LexiconEntry, TITLE_BAR_HEIGHT, type WorkspaceState, type WriteRequest } from '../shared/ipc'
+import {
+  type DictionaryDownload, type DictionaryStatus, type ExportOptions, IPC, LOCAL_FILE_SCHEME, type LexiconEntry, type SpellingState, type TextMenuOptions,
+  TITLE_BAR_HEIGHT, type WorkspaceState, type WriteRequest,
+} from '../shared/ipc'
 import { type FieldChange, type LayerChange, layerNamesOf } from '../shared/layers'
 import { pathFromLocalFileUrl } from '../shared/paths'
-import { MARGIN_INCHES, normalizePreferences } from '../shared/preferences'
+import { MARGIN_INCHES, normalizePreferences, type SpellingPreferences } from '../shared/preferences'
 import { AiBridge } from './aiBridge'
 import { ChatHistory } from './chatHistory'
 import { HuggingFaceClient } from './huggingFace'
@@ -271,6 +274,82 @@ async function applyLaunch(argv: readonly string[]): Promise<string | null> {
 /** A CSS color the page sent for the window buttons: `#rgb`…`#rrggbbaa`, or `rgb()`/`rgba()`. */
 const CSS_COLOR = /^(#[0-9a-f]{3,8}|rgba?\(\s*[\d.]+%?(\s*[,\s/]\s*[\d.]+%?){2,3}\s*\))$/i
 
+/** The checker's language nearest the system's: `en-GB` for en-GB, else another `en-…`. */
+function systemSpellingLanguage(available: readonly string[]): string | null {
+  for (const locale of [...app.getPreferredSystemLanguages(), app.getLocale()]) {
+    const lower = locale.toLowerCase()
+    const base = lower.split('-')[0]
+    const match = available.find((tag) => tag.toLowerCase() === lower)
+      ?? available.find((tag) => tag.toLowerCase() === base)
+      ?? available.find((tag) => tag.toLowerCase().startsWith(`${base}-`))
+    if (match) return match
+  }
+  return null
+}
+
+/** Turns the spell checker on or off and sets its languages (macOS picks its own). */
+function applySpelling({ enabled, languages }: SpellingPreferences): void {
+  const checker = session.defaultSession
+  checker.setSpellCheckerEnabled(enabled)
+  if (!enabled || process.platform === 'darwin') return
+  const available = checker.availableSpellCheckerLanguages
+  const chosen = languages.filter((tag) => available.includes(tag))
+  const system = systemSpellingLanguage(available)
+  const next = chosen.length > 0 ? chosen : system ? [system] : []
+  if (next.length > 0) checker.setSpellCheckerLanguages(next)
+}
+
+async function personalWords(): Promise<string[]> {
+  const words = await session.defaultSession.listWordsInSpellCheckerDictionary()
+  return words.sort((a, b) => a.localeCompare(b))
+}
+
+/** A single word for the personal dictionary, or null for anything else the page sent. */
+function dictionaryWord(value: unknown): string | null {
+  const word = typeof value === 'string' ? value.trim() : ''
+  return word && word.length <= 64 && !/\s/.test(word) ? word : null
+}
+
+/** What the page found under the pointer for the next text menu, per window (textMenu.ts); null for no menu. */
+const textMenuContexts = new WeakMap<Electron.WebContents, TextMenuOptions | null>()
+
+function parseTextMenuOptions(options: unknown): TextMenuOptions | null {
+  if (typeof options !== 'object' || options === null) return null
+  const value = options as Record<string, unknown>
+  const word = typeof value.word === 'string' && value.word.trim() ? value.word.trim().slice(0, 40) : null
+  return { word, editable: value.editable === true, selection: value.selection === true }
+}
+
+/**
+ * The right-click menu for text: spelling suggestions for a misspelled word, Open in dictionary
+ * (when the page found a word), then Cut, Copy and Paste. Only the browser's own context-menu event
+ * knows what the spell checker flagged, so the page says what else to offer just before it fires.
+ */
+function showTextMenu(window: BrowserWindow, params: Electron.ContextMenuParams): void {
+  const { webContents } = window
+  const context = textMenuContexts.get(webContents)
+  textMenuContexts.delete(webContents)
+  if (!context) return
+  const { word, selection } = context
+  const editable = context.editable || params.isEditable
+  const misspelled = editable ? params.misspelledWord : ''
+  const template: Electron.MenuItemConstructorOptions[] = []
+  if (misspelled) {
+    const suggestions = params.dictionarySuggestions.slice(0, 6)
+    if (suggestions.length === 0) template.push({ label: 'No spelling suggestions', enabled: false })
+    for (const suggestion of suggestions) template.push({ label: suggestion, click: () => webContents.replaceMisspelling(suggestion) })
+    template.push(
+      { label: `Add “${misspelled}” to dictionary`, click: () => session.defaultSession.addWordToSpellCheckerDictionary(misspelled) },
+      { type: 'separator' },
+    )
+  }
+  if (word) template.push({ label: `Open “${word}” in dictionary`, click: () => webContents.send(IPC.windowTextMenuDictionary, word) }, { type: 'separator' })
+  if (editable) template.push({ role: 'cut', enabled: selection })
+  template.push({ role: 'copy', enabled: selection })
+  if (editable) template.push({ role: 'paste' })
+  Menu.buildFromTemplate(template).popup({ window })
+}
+
 function createWindow(): void {
   const dark = nativeTheme.shouldUseDarkColors
   const window = new BrowserWindow({
@@ -300,6 +379,7 @@ function createWindow(): void {
     if (/^https?:\/\//.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
+  window.webContents.on('context-menu', (_event, params) => showTextMenu(window, params))
   window.webContents.on('will-navigate', (event, url) => {
     if (url !== window.webContents.getURL()) event.preventDefault()
   })
@@ -323,7 +403,22 @@ function registerIpc(): void {
     settings.update({ preferences })
     // Switches prefers-color-scheme in every window, so the CSS follows.
     nativeTheme.themeSource = preferences.appearance.theme
+    applySpelling(preferences.spelling)
     return preferences
+  })
+  ipcMain.handle(IPC.spellingState, async (): Promise<SpellingState> => {
+    const available = process.platform === 'darwin' ? [] : [...session.defaultSession.availableSpellCheckerLanguages].sort()
+    return { available, systemLanguage: systemSpellingLanguage(available), words: await personalWords() }
+  })
+  ipcMain.handle(IPC.spellingAddWord, (_event, value: unknown) => {
+    const word = dictionaryWord(value)
+    if (word) session.defaultSession.addWordToSpellCheckerDictionary(word)
+    return personalWords()
+  })
+  ipcMain.handle(IPC.spellingRemoveWord, (_event, value: unknown) => {
+    const word = dictionaryWord(value)
+    if (word) session.defaultSession.removeWordFromSpellCheckerDictionary(word)
+    return personalWords()
   })
   ipcMain.handle(IPC.sidecarStatus, () => sidecar.getStatus())
   ipcMain.handle(IPC.windowMenuNames, () => Menu.getApplicationMenu()?.items.map((item) => item.label) ?? [])
@@ -336,6 +431,10 @@ function registerIpc(): void {
     const zoom = event.sender.getZoomFactor()
     menu.popup({ window, x: Math.round(x * zoom), y: Math.round(y * zoom), callback: () => resolve() })
   }))
+  ipcMain.on(IPC.windowTextMenuContext, (event, options: unknown) => {
+    textMenuContexts.set(event.sender, parseTextMenuOptions(options))
+    event.returnValue = true
+  })
   ipcMain.on(IPC.windowMenuState, (_event, state: unknown) => {
     if (typeof state !== 'object' || state === null) return
     const menu = Menu.getApplicationMenu()
@@ -509,12 +608,6 @@ function registerIpc(): void {
   ipcMain.handle(IPC.aiSettings, () => aiSettingsState())
   ipcMain.handle(IPC.aiSaveConfig, (_event, config: AiConfig) => {
     settings.update({ ai: normalizeAiConfig(config) })
-    return aiSettingsChanged()
-  })
-  ipcMain.handle(IPC.aiSetMode, (_event, mode: unknown) => {
-    if (mode !== 'local' && mode !== 'cloud' && mode !== 'hybrid') throw new TypeError('Unknown AI mode.')
-    // Only the mode: a view holding an older copy of the config must not overwrite newer profiles.
-    settings.update({ ai: { ...settings.get().ai, mode } })
     return aiSettingsChanged()
   })
   ipcMain.handle(IPC.aiSetKey, async (_event, name: unknown, value: unknown) => {
@@ -718,6 +811,7 @@ app.on('will-quit', (event) => {
 
 void app.whenReady().then(() => {
   nativeTheme.themeSource = settings.get().preferences.appearance.theme
+  applySpelling(settings.get().preferences.spelling)
   registerLocalFileProtocol()
   registerIpc()
   Menu.setApplicationMenu(buildAppMenu({

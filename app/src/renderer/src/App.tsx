@@ -1,4 +1,4 @@
-import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { layerMaterial, moveSectionText, type SectionSummary, splitSections } from '../../shared/document'
 import { folderName } from '../../shared/format'
@@ -10,7 +10,6 @@ import { isWithin, samePath } from '../../shared/paths'
 import { DocumentPane, type DocumentInfo, type DocumentPaneHandle } from './DocumentPane'
 import { ExportDialog } from './ExportDialog'
 import { type AiWorkspace, AiPanel } from './AiPanel'
-import { AiSettings } from './AiSettings'
 import type { WordInContext } from './editor/MarkdownEditor'
 import { type Drawer, SidePanel } from './SidePanel'
 import { type LexicalQuery, LexicalPanel } from './LexicalPanel'
@@ -24,7 +23,8 @@ import { ReadAloud } from './ReadAloud'
 import { type ReadingSource, selectionSource } from './readingSources'
 import { SearchPanel } from './SearchPanel'
 import { ResizeHandle } from './ResizeHandle'
-import { SettingsDialog } from './SettingsDialog'
+import { SettingsDialog, type SettingsPage } from './SettingsDialog'
+import { installTextMenu } from './textMenu'
 import { OutlinePanel } from './OutlinePanel'
 import { useOutline } from './useOutline'
 import { type SidebarTab, WorkspaceTree } from './WorkspaceTree'
@@ -83,12 +83,12 @@ export function App() {
     const stored = readPref('drawer')
     return stored === 'words' || stored === 'ai' ? stored : null
   })
-  const [settingsOpen, setSettingsOpen] = useState(false)
   // The export dialog, with the layers of the document it exports (null for a one-file document).
   const [exporting, setExporting] = useState<{ layers: string[] | null } | null>(null)
   /** The Statistics dialog, while open: the document's text and layers when it was opened. */
   const [showStats, setShowStats] = useState<{ text: string; layerNames: string[] | null } | null>(null)
-  const [appSettingsOpen, setAppSettingsOpen] = useState(false)
+  /** The Settings dialog, open at a page. */
+  const [settingsPage, setSettingsPage] = useState<SettingsPage | null>(null)
   const [preferences, setPreferences] = useState<Preferences>(DEFAULT_PREFERENCES)
   const savePreferencesTimer = useRef<number | undefined>(undefined)
   const [leftOpen, setLeftOpen] = useState(() => readPref('leftOpen') !== 'false')
@@ -339,6 +339,13 @@ export function App() {
     }
   }, [active, showDrawer, toggleDrawer])
 
+  // Right-click on text: spelling suggestions, Open in dictionary, Cut, Copy, Paste (textMenu.ts).
+  const openInDictionary = useEffectEvent((word: string, inEditor: boolean) => {
+    setLexicalQuery({ word, context: '', source: inEditor ? active?.path ?? null : null })
+    showDrawer('words')
+  })
+  useEffect(() => installTextMenu(openInDictionary), [])
+
   /** Reads aloud from the selection in rendered text (the AI panel), else in the open document; stops if already reading. */
   const readAloudHere = useCallback(() => {
     setReading((current) => {
@@ -388,7 +395,7 @@ export function App() {
       } else if ((event.ctrlKey || event.metaKey) && event.key === ',') {
         event.preventDefault()
         event.stopPropagation()
-        setAppSettingsOpen(true)
+        setSettingsPage('appearance')
       } else if ((event.ctrlKey || event.metaKey) && event.key === '\\') {
         event.preventDefault()
         event.stopPropagation()
@@ -419,7 +426,7 @@ export function App() {
       if (!leftOpen) toggleLeft()
     }
     menuCommand.current = (command) => {
-      if (command === 'settings') setAppSettingsOpen(true)
+      if (command === 'settings') setSettingsPage('appearance')
       else if (command === 'toggleSidebar') toggleLeft()
       else if (command === 'search') {
         setFocusMode(false)
@@ -694,7 +701,7 @@ export function App() {
               onReadAloud={(source) => setReading({ source, path: null, started: Date.now() })}
               workspace={aiWorkspace}
               status={status}
-              onOpenSettings={() => setSettingsOpen(true)}
+              onOpenSettings={(page) => setSettingsPage(page)}
             />
           )}
         </SidePanel>
@@ -709,6 +716,7 @@ export function App() {
           text={showStats.text}
           layerNames={showStats.layerNames}
           focusLayer={infos[target.path]?.layer ?? 'output'}
+          outline={outline && outline.sections.some((section) => section.title !== null) ? outlineMarkdown(outline.title, outline.sections) : null}
           onClose={() => setShowStats(null)}
           onOpenSection={(line) => {
             setShowStats(null)
@@ -716,7 +724,6 @@ export function App() {
           }}
         />
       )}
-      {settingsOpen && <AiSettings status={status} onClose={() => setSettingsOpen(false)} />}
       <StatusBar
         documentInfo={activeInfo}
         todayWords={todayWords}
@@ -742,14 +749,16 @@ export function App() {
           <button type="button" className="icon-button" onClick={() => setUndo(null)} aria-label="Dismiss"><X size={14} aria-hidden="true" /></button>
         </div>
       )}
-      {appSettingsOpen && (
+      {settingsPage && (
         <SettingsDialog
+          page={settingsPage}
+          status={status}
           preferences={preferences}
           onChange={changePreferences}
-          onClose={() => setAppSettingsOpen(false)}
+          onClose={() => setSettingsPage(null)}
           exportTitle={exportTarget?.title ?? null}
           onExport={() => {
-            setAppSettingsOpen(false)
+            setSettingsPage(null)
             setExporting({ layers: exportTarget ? panes.current.get(exportTarget.path)?.layerNames() ?? null : null })
           }}
         />

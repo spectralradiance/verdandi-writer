@@ -7,10 +7,19 @@ import type { ProviderStatus, SidecarStatus } from '../../shared/ipc'
 import { AiServerSettings } from './AiServer'
 import { errorMessage } from './target'
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
-import { Modal } from './Modal'
 import { OllamaModels } from './OllamaModels'
 
-type Tab = 'server' | 'keys' | 'local' | 'profiles' | 'routing' | 'prompts'
+/** The AI pages of the Settings dialog. */
+export const AI_PAGES = [
+  { id: 'ai-server', label: 'AI server' },
+  { id: 'ai-keys', label: 'Keys' },
+  { id: 'ai-local', label: 'Local models' },
+  { id: 'ai-profiles', label: 'Models' },
+  { id: 'ai-routing', label: 'Routing' },
+  { id: 'ai-prompts', label: 'Prompts' },
+] as const
+
+export type AiPage = (typeof AI_PAGES)[number]['id']
 
 const KEY_LABELS: Record<SecretName, string> = {
   ANTHROPIC_API_KEY: 'Anthropic (Claude)',
@@ -21,14 +30,14 @@ const KEY_LABELS: Record<SecretName, string> = {
 
 const EFFORTS = ['', 'low', 'medium', 'high', 'xhigh', 'max']
 
-interface AiSettingsProps {
+interface AiSettingsPageProps {
   status: SidecarStatus | null
-  onClose: () => void
+  page: AiPage
 }
 
-export function AiSettings({ status, onClose }: AiSettingsProps) {
+/** One AI page of the Settings dialog: server, keys, local models, model profiles, routing or prompts. */
+export function AiSettingsPage({ status, page: tab }: AiSettingsPageProps) {
   const providers = status?.health?.providers ?? []
-  const [tab, setTab] = useState<Tab>('server')
   const [state, setState] = useState<AiSettingsState | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -43,35 +52,22 @@ export function AiSettings({ status, onClose }: AiSettingsProps) {
   const saveConfig = (config: AiConfig) => guard(window.verdandi.ai.saveConfig(config))
 
   return (
-    <Modal label="AI settings" className="settings" onClose={onClose}>
-      <header className="modal-header">
-        <h2>AI settings</h2>
-        <button type="button" className="icon-button" onClick={onClose} aria-label="Close"><X size={14} aria-hidden="true" /></button>
-      </header>
-      <nav className="lexical-tabs" role="tablist">
-        {(['server', 'keys', 'local', 'profiles', 'routing', 'prompts'] as Tab[]).map((id) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
-            {{ server: 'Server', keys: 'Keys', local: 'Local models', profiles: 'Models', routing: 'Routing', prompts: 'Prompts' }[id]}
-          </button>
-        ))}
-      </nav>
-      <div className="settings-body">
+    <>
         {error && <p className="lexical-message status-error">{error}</p>}
-        {tab === 'server' && <AiServerSettings status={status} />}
-        {!state && tab !== 'server' && <p className="lexical-message">Loading…</p>}
-        {state && tab === 'keys' && <KeysTab state={state} onChange={guard} />}
-        {state && tab === 'local' && <OllamaModels state={state} onState={guard} onSaveConfig={saveConfig} gpu={status?.health?.gpu ?? null} />}
-        {state && tab === 'profiles' && <ProfilesTab config={state.config} providers={providers} onSave={saveConfig} />}
-        {state && tab === 'routing' && <RoutingTab config={state.config} onSave={saveConfig} />}
-        {state && tab === 'prompts' && (
+        {tab === 'ai-server' && <AiServerSettings status={status} />}
+        {!state && tab !== 'ai-server' && <p className="lexical-message">Loading…</p>}
+        {state && tab === 'ai-keys' && <KeysTab state={state} onChange={guard} />}
+        {state && tab === 'ai-local' && <OllamaModels state={state} onState={guard} onSaveConfig={saveConfig} gpu={status?.health?.gpu ?? null} />}
+        {state && tab === 'ai-profiles' && <ProfilesTab config={state.config} providers={providers} onSave={saveConfig} />}
+        {state && tab === 'ai-routing' && <RoutingTab config={state.config} onSave={saveConfig} />}
+        {state && tab === 'ai-prompts' && (
           <div className="settings-section">
             <p>Each AI task uses an editable Markdown template: the system prompt, a line <code>=== user ===</code>, then the message, with <code>{'{{placeholders}}'}</code> filled in. Delete a file to restore its default.</p>
             <p className="lexical-hint">{state.promptsDir}</p>
             <button type="button" onClick={() => void window.verdandi.ai.openPrompts()}>Open prompts folder</button>
           </div>
         )}
-      </div>
-    </Modal>
+    </>
   )
 }
 
@@ -90,7 +86,7 @@ function KeysTab({ state, onChange }: { state: AiSettingsState; onChange: (promi
           <input
             type="password"
             autoComplete="off"
-            placeholder={key.set ? 'Saved — type to replace' : 'Paste API key'}
+            placeholder={key.set ? 'Saved — type to replace' : key.unreadable ? 'Saved key cannot be read — paste it again' : 'Paste API key'}
             value={drafts[key.name] ?? ''}
             onChange={(event) => setDrafts((current) => ({ ...current, [key.name]: event.target.value }))}
           />
@@ -98,8 +94,9 @@ function KeysTab({ state, onChange }: { state: AiSettingsState; onChange: (promi
             onChange(window.verdandi.ai.setKey(key.name, drafts[key.name] ?? ''))
             setDrafts((current) => ({ ...current, [key.name]: '' }))
           }}>Save</button>
-          <button type="button" disabled={!key.set} onClick={() => onChange(window.verdandi.ai.setKey(key.name, null))}>Clear</button>
-          <span className={`dot ${key.set ? 'dot-online' : 'dot-stopped'}`} title={key.set ? 'Saved' : 'Not set'} />
+          <button type="button" disabled={!key.set && !key.unreadable} onClick={() => onChange(window.verdandi.ai.setKey(key.name, null))}>Clear</button>
+          <span className={`dot ${key.set ? 'dot-online' : key.unreadable ? 'dot-error' : 'dot-stopped'}`}
+            title={key.set ? 'Saved' : key.unreadable ? 'A key is saved but this profile cannot decrypt it (it was encrypted under another user, machine or app profile). Paste it again.' : 'Not set'} />
         </div>
       ))}
       <div className="settings-row">
@@ -205,7 +202,7 @@ function TestButton({ profileId }: { profileId: string }) {
   const test = () => {
     setResult('…')
     text.current = ''
-    window.verdandi.ai.run({ task: 'test', variables: {}, profileId, profileOnly: true, mode: 'hybrid', maxTokens: 16 }).then(
+    window.verdandi.ai.run({ task: 'test', variables: {}, profileId, profileOnly: true, maxTokens: 16 }).then(
       (id) => { runId.current = id },
       (reason: unknown) => setResult(`✗ ${errorMessage(reason)}`),
     )
@@ -230,7 +227,6 @@ function RoutingTab({ config, onSave }: { config: AiConfig; onSave: (config: AiC
     <div className="settings-section">
       <p className="lexical-hint">
         Each task tries these models in order, skipping any that are not set up and falling back when one fails before writing anything.
-        The mode filters the list: Local keeps only local models, Cloud only cloud ones. Current mode: <strong>{config.mode}</strong>.
       </p>
       {tasks.map((task) => {
         const order = config.routing[task.id] ?? []

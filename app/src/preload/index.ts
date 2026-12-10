@@ -8,6 +8,11 @@ const api: VerdandiApi = {
     get: () => ipcRenderer.invoke(IPC.preferencesGet),
     save: (preferences) => ipcRenderer.invoke(IPC.preferencesSave, preferences),
   },
+  spelling: {
+    state: () => ipcRenderer.invoke(IPC.spellingState),
+    addWord: (word) => ipcRenderer.invoke(IPC.spellingAddWord, word),
+    removeWord: (word) => ipcRenderer.invoke(IPC.spellingRemoveWord, word),
+  },
   sidecar: {
     getStatus: () => ipcRenderer.invoke(IPC.sidecarStatus),
     getLogs: () => ipcRenderer.invoke(IPC.sidecarLogs),
@@ -44,6 +49,15 @@ const api: VerdandiApi = {
     platform: process.platform,
     menuNames: () => ipcRenderer.invoke(IPC.windowMenuNames),
     showMenu: (x, y, index) => ipcRenderer.invoke(IPC.windowMenu, x, y, index),
+    // Synchronous, so the main process has it before the browser's context-menu event that follows.
+    setTextMenu: (options) => { ipcRenderer.sendSync(IPC.windowTextMenuContext, options) },
+    onTextMenuDictionary: (listener) => {
+      const handler = (_event: IpcRendererEvent, word: string): void => listener(word)
+      ipcRenderer.on(IPC.windowTextMenuDictionary, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC.windowTextMenuDictionary, handler)
+      }
+    },
     setMenuState: (state) => ipcRenderer.send(IPC.windowMenuState, state),
     setTitleBarColors: (colors) => ipcRenderer.send(IPC.windowTitleBar, colors),
   },
@@ -103,7 +117,6 @@ const api: VerdandiApi = {
   ai: {
     settings: () => ipcRenderer.invoke(IPC.aiSettings),
     saveConfig: (config) => ipcRenderer.invoke(IPC.aiSaveConfig, config),
-    setMode: (mode) => ipcRenderer.invoke(IPC.aiSetMode, mode),
     onSettings: (listener) => {
       const handler = (_event: IpcRendererEvent, state: AiSettingsState): void => listener(state)
       ipcRenderer.on(IPC.aiSettingsChanged, handler)

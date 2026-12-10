@@ -102,7 +102,6 @@ describe('addOllamaProfile', () => {
 
   it('drops a stored transformers profile and its routing', () => {
     const stored = {
-      mode: 'local',
       profiles: [...DEFAULT_AI_CONFIG.profiles, { id: 'local-qwen', label: 'Qwen', provider: 'local_hf', model: 'Qwen/Qwen2.5-7B-Instruct', params: { quant: '4bit' } }],
       routing: { ...DEFAULT_AI_CONFIG.routing, analyze: ['local-qwen', 'claude'] },
     }

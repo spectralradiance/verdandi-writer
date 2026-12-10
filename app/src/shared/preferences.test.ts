@@ -21,4 +21,12 @@ describe('normalizePreferences', () => {
     expect(normalizePreferences({ appearance: { palette: 'slate' } }).appearance.palette).toBe('slate')
     expect(normalizePreferences({ appearance: { palette: 'neon' } }).appearance.palette).toBe(DEFAULT_PREFERENCES.appearance.palette)
   })
+
+  it('keeps spelling on unless switched off, and only well-formed language tags', () => {
+    expect(normalizePreferences({}).spelling).toEqual({ enabled: true, languages: [] })
+    expect(normalizePreferences({ spelling: { enabled: false } }).spelling.enabled).toBe(false)
+    expect(normalizePreferences({ spelling: { languages: ['en-GB', 'en-GB', 'de', 'not a tag', 7, 'fr-FR'] } }).spelling.languages)
+      .toEqual(['en-GB', 'de', 'fr-FR'])
+    expect(normalizePreferences({ spelling: { languages: ['a1', 'en', 'de', 'fr', 'es', 'it', 'nl'] } }).spelling.languages).toHaveLength(5)
+  })
 })

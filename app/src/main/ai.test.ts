@@ -69,6 +69,14 @@ describe('SecretStore', () => {
     expect(new SecretStore(file, cipher).env()).toEqual({})
   })
 
+  it('reports a stored key it cannot decrypt as unreadable, not set', async () => {
+    const file = path.join(await mkdtemp(path.join(tmpdir(), 'verdandi-keys-')), 'keys.json')
+    new SecretStore(file, cipher).set('ANTHROPIC_API_KEY', 'sk-ant-secret')
+    const other = new SecretStore(file, { ...cipher, decrypt: () => { throw new Error('wrong key') } })
+    expect(other.status().find((entry) => entry.name === 'ANTHROPIC_API_KEY')).toEqual({ name: 'ANTHROPIC_API_KEY', set: false, unreadable: true })
+    expect(other.env()).toEqual({})
+  })
+
   it('refuses to store keys when the OS cannot encrypt', async () => {
     const file = path.join(await mkdtemp(path.join(tmpdir(), 'verdandi-keys-')), 'keys.json')
     const store = new SecretStore(file, { ...cipher, available: () => false })
@@ -80,11 +88,9 @@ describe('normalizeAiConfig', () => {
   it('fills defaults and drops routing entries for removed profiles', () => {
     expect(normalizeAiConfig(undefined)).toEqual(DEFAULT_AI_CONFIG)
     const config = normalizeAiConfig({
-      mode: 'cloud',
       profiles: [{ id: 'claude', label: '', provider: 'anthropic', model: 'claude-opus-5', params: {} }, { id: 'x', provider: 'nope' }],
       routing: { synthesize: ['claude', 'gone'] },
     })
-    expect(config.mode).toBe('cloud')
     expect(config.profiles.map((profile) => profile.id)).toEqual(['claude'])
     expect(config.profiles[0].label).toBe('claude')
     expect(config.routing.synthesize).toEqual(['claude'])
