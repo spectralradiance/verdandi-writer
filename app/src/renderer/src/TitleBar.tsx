@@ -33,6 +33,8 @@ interface TitleBarProps {
   actionsSlot: (element: HTMLElement | null) => void
   /** The sidebar and the right panel; left out in focus mode. */
   panes: { left: boolean; right: boolean; onLeft: () => void; onRight: () => void } | null
+  /** Reading mode puts the bar away: an empty strip the color of the page, until Alt or Escape brings it back. */
+  tucked?: boolean
 }
 
 const macOS = window.verdandi.window.platform === 'darwin'
@@ -49,7 +51,7 @@ const mnemonic = (name: string) => /&([^&])/.exec(name)?.[1]?.toLowerCase() ?? n
  * column.) The empty parts drag the window; the system draws its window buttons over
  * the right end, and the bar keeps clear of them.
  */
-export function TitleBar({ folderSlot, actionsSlot, panes }: TitleBarProps) {
+export function TitleBar({ folderSlot, actionsSlot, panes, tucked = false }: TitleBarProps) {
   const bar = useRef<HTMLElement>(null)
   const [menus, setMenus] = useState<string[]>([])
   /** The menu open now: its index, `all` for the narrow window's whole menu. */
@@ -115,10 +117,10 @@ export function TitleBar({ folderSlot, actionsSlot, panes }: TitleBarProps) {
       observer.disconnect()
       scheme.removeEventListener('change', send)
     }
-  }, [])
+  }, [tucked])
 
   return (
-    <header ref={bar} className={`titlebar${macOS ? ' titlebar-mac' : ''}`} style={{ height: TITLE_BAR_HEIGHT }}>
+    <header ref={bar} className={`titlebar${macOS ? ' titlebar-mac' : ''}${tucked ? ' titlebar-tucked' : ''}`} style={{ height: TITLE_BAR_HEIGHT }}>
       {!macOS && (
         <button type="button" className="titlebar-button titlebar-hamburger" aria-label="Menu" title={`Menu: ${menus.map(menuLabel).join(', ')}`}
           aria-haspopup="menu" aria-expanded={openMenu === 'all'}

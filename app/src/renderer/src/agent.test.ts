@@ -93,6 +93,7 @@ describe('chat agent loop', () => {
       },
     }
     ;(globalThis as unknown as { window: unknown }).window = { verdandi }
+    chatStore.setProfile('claude')
   })
 
   afterEach(() => chatStore.clear())
@@ -133,6 +134,20 @@ describe('chat agent loop', () => {
       { type: 'text', text: 'It reads well.' },
     ])
     expect(chatStore.snapshot().busy).toBe(false)
+  })
+
+  it('sends every message to the chat\'s own model, with no fallback', async () => {
+    script = [[{ type: 'done', stop_reason: 'end_turn' }]]
+    await chatStore.send('Hello', {}, {})
+    expect(requests[0]).toMatchObject({ profileId: 'claude', profileOnly: true })
+    expect(chatStore.snapshot().profileId).toBe('claude')
+  })
+
+  it('sends nothing until the chat has a model', async () => {
+    chatStore.setProfile(null)
+    await chatStore.send('Hello', {}, {})
+    expect(requests).toHaveLength(0)
+    expect(chatStore.snapshot().turns).toHaveLength(0)
   })
 
   it('does not run tools from a turn that was cut off', async () => {

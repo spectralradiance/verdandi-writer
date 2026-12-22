@@ -32,11 +32,13 @@ export class ChatHistory {
   }
 
   /** Saves the chat and returns its summary. A chat with no messages isn't kept. */
-  save(chat: Pick<SavedChat, 'id' | 'createdAt' | 'turns' | 'transcript'>): Promise<ChatSummary | null> {
+  save(chat: Pick<SavedChat, 'id' | 'createdAt' | 'profileId' | 'turns' | 'transcript'>): Promise<ChatSummary | null> {
     if (!validChatId(chat.id)) return Promise.reject(new Error('Invalid chat id.'))
     return this.serial(async () => {
       if (!chat.turns.some((turn) => turn.role === 'user')) return null
-      const saved: SavedChat = { ...summarize({ ...chat, updatedAt: new Date().toISOString() }), turns: chat.turns, transcript: chat.transcript }
+      const saved: SavedChat = {
+        ...summarize({ ...chat, updatedAt: new Date().toISOString() }), profileId: chat.profileId ?? null, turns: chat.turns, transcript: chat.transcript,
+      }
       await mkdir(this.directory, { recursive: true })
       await this.write(this.file(chat.id), JSON.stringify(saved))
       const summary = summarize(saved)

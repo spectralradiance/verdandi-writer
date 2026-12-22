@@ -317,12 +317,13 @@ function parseTextMenuOptions(options: unknown): TextMenuOptions | null {
   if (typeof options !== 'object' || options === null) return null
   const value = options as Record<string, unknown>
   const word = typeof value.word === 'string' && value.word.trim() ? value.word.trim().slice(0, 40) : null
-  return { word, editable: value.editable === true, selection: value.selection === true }
+  const readAloud = value.readAloud === 'start' || value.readAloud === 'stop' ? value.readAloud : null
+  return { word, editable: value.editable === true, selection: value.selection === true, readAloud }
 }
 
 /**
  * The right-click menu for text: spelling suggestions for a misspelled word, Open in dictionary
- * (when the page found a word), then Cut, Copy and Paste. Only the browser's own context-menu event
+ * (when the page found a word), Read aloud from here (in a document), then Cut, Copy and Paste. Only the browser's own context-menu event
  * knows what the spell checker flagged, so the page says what else to offer just before it fires.
  */
 function showTextMenu(window: BrowserWindow, params: Electron.ContextMenuParams): void {
@@ -343,7 +344,15 @@ function showTextMenu(window: BrowserWindow, params: Electron.ContextMenuParams)
       { type: 'separator' },
     )
   }
-  if (word) template.push({ label: `Open “${word}” in dictionary`, click: () => webContents.send(IPC.windowTextMenuDictionary, word) }, { type: 'separator' })
+  if (word) template.push({ label: `Open “${word}” in dictionary`, click: () => webContents.send(IPC.windowTextMenuDictionary, word) })
+  if (context.readAloud) {
+    template.push({
+      label: context.readAloud === 'stop' ? 'Stop reading aloud' : 'Read aloud from here',
+      accelerator: 'CmdOrCtrl+Shift+U', registerAccelerator: false,
+      click: () => webContents.send(IPC.windowTextMenuReadAloud),
+    })
+  }
+  if (word || context.readAloud) template.push({ type: 'separator' })
   if (editable) template.push({ role: 'cut', enabled: selection })
   template.push({ role: 'copy', enabled: selection })
   if (editable) template.push({ role: 'paste' })
@@ -438,7 +447,7 @@ function registerIpc(): void {
   ipcMain.on(IPC.windowMenuState, (_event, state: unknown) => {
     if (typeof state !== 'object' || state === null) return
     const menu = Menu.getApplicationMenu()
-    for (const id of ['toggleLive', 'focus'] as const) {
+    for (const id of ['toggleLive', 'focus', 'reading'] as const) {
       const value = (state as Record<string, unknown>)[id]
       const item = menu?.getMenuItemById(id)
       if (item && typeof value === 'boolean') item.checked = value
@@ -649,7 +658,8 @@ function registerIpc(): void {
     if (!value || typeof value.id !== 'string' || typeof value.createdAt !== 'string' || !Array.isArray(value.turns) || !Array.isArray(value.transcript)) {
       throw new TypeError('Not a chat.')
     }
-    return chats.save({ id: value.id, createdAt: value.createdAt, turns: value.turns, transcript: value.transcript })
+    const profileId = typeof value.profileId === 'string' ? value.profileId : null
+    return chats.save({ id: value.id, createdAt: value.createdAt, profileId, turns: value.turns, transcript: value.transcript })
   })
   ipcMain.handle(IPC.chatsRemove, (_event, id: unknown) => chats.remove(text(id)))
   ipcMain.handle(IPC.ollamaStatus, () => ollama.status())

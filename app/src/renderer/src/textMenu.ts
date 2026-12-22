@@ -26,9 +26,13 @@ function selectedText(target: Element | null): string {
  * checker flagged, Open in dictionary, then Cut, Copy and Paste. The main process opens it on the
  * browser's context-menu event; this says beforehand what the menu should offer.
  * Areas with their own menu (the file tree, read aloud) prevent the event first and keep theirs.
- * `onDictionary` gets the word and whether it was clicked in a document editor.
+ * `onDictionary` gets the word and whether it was clicked in a document editor. `readAloud`, when
+ * given, adds Read aloud from here in a document (or Stop reading aloud while reading).
  */
-export function installTextMenu(onDictionary: (word: string, inEditor: boolean) => void): () => void {
+export function installTextMenu(
+  onDictionary: (word: string, inEditor: boolean) => void,
+  readAloud?: { offer: (inDocument: boolean) => 'start' | 'stop' | null; run: () => void },
+): () => void {
   let inEditor = false
   const onContextMenu = (event: MouseEvent) => {
     if (event.defaultPrevented) return
@@ -40,14 +44,17 @@ export function installTextMenu(onDictionary: (word: string, inEditor: boolean) 
     const word = selection && selection.length <= MAX_LOOKUP && !selection.includes('\n')
       ? selection
       : selection ? null : inInput ? null : wordAtPoint(event.clientX, event.clientY)
-    if (!editable && !selection && !word) return window.verdandi.window.setTextMenu(null)
+    const offer = readAloud?.offer(Boolean(target?.closest('.section-grid .cm-editor'))) ?? null
+    if (!editable && !selection && !word && !offer) return window.verdandi.window.setTextMenu(null)
     inEditor = Boolean(target?.closest('.cm-editor'))
-    window.verdandi.window.setTextMenu({ word, editable, selection: Boolean(selection) })
+    window.verdandi.window.setTextMenu({ word, editable, selection: Boolean(selection), readAloud: offer })
   }
   window.addEventListener('contextmenu', onContextMenu)
   const stopDictionary = window.verdandi.window.onTextMenuDictionary((word) => onDictionary(word, inEditor))
+  const stopReadAloud = window.verdandi.window.onTextMenuReadAloud(() => readAloud?.run())
   return () => {
     window.removeEventListener('contextmenu', onContextMenu)
     stopDictionary()
+    stopReadAloud()
   }
 }

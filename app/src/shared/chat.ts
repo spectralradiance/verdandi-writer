@@ -39,6 +39,8 @@ export interface ChatSummary {
 }
 
 export interface SavedChat extends ChatSummary {
+  /** The model profile this chat talks to (Settings → AI → Models); every message in it goes there, with no fallback. */
+  profileId?: string | null
   turns: ChatTurn[]
   /** The conversation as the model sees it, so continuing a chat resends exactly what came before. */
   transcript: AiMessage[]

@@ -3072,9 +3072,69 @@ body.resizing {
 /* The document as rows, one per section: the primary side (the text, or the notes)
    on the left and the secondary side on the right; stacked when the page is narrow. */
 
+.section-frame {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Reading mode's table of contents: beside the text, or put away to its button. */
+.reading-contents {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(280px, 38vw);
+  min-height: 0;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+
+.reading-contents-closed {
+  width: 40px;
+  background: var(--bg);
+  border-right-color: transparent;
+}
+
+.reading-contents-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px 6px 7px;
+}
+
+.reading-contents-title {
+  flex: 1;
+  font-weight: 600;
+}
+
+.reading-contents-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: 20px;
+}
+
+.contents-fold {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 22px;
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  border: none;
+}
+
 .section-grid {
   container: section-grid / inline-size;
   flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow-y: auto;
   /* The closed right column's border is a pixel wider than nothing. */
@@ -3529,6 +3589,21 @@ button.section-bar-title:hover {
 
 .section-grid-live {
   --cell-text-width: 760px;
+}
+
+/* Reading mode: the text as it reads. Nothing invites typing: no prompts in empty layers, no text cursor. */
+/* Over CodeMirror's own placeholder style, which is added after this sheet. */
+.section-grid-reading .cm-editor .cm-placeholder {
+  display: none;
+}
+
+/* The text before the first section has no name to show: no "Before the first section" over it. */
+.section-grid-reading .section-preamble > .section-name-line {
+  display: none;
+}
+
+.section-grid-reading .cm-content {
+  cursor: default;
 }
 
 /* A section's name stays at the top while its section is on screen (the next one's pushes it off). */
@@ -4166,4 +4241,28 @@ h5.section-name, h6.section-name { font-size: 1em; color: var(--muted); }
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+}
+
+/* Reading mode: the text alone. The title bar is put away, an empty strip the color of the
+   page that still drags the window (Alt or Escape brings its menus and buttons back); the
+   status bar and the document's name over its column are gone. */
+.shell-reading {
+  grid-template-rows: auto minmax(0, 1fr) 0;
+}
+
+.shell-reading > .statusbar {
+  display: none;
+}
+
+.titlebar-tucked {
+  background: var(--bg);
+  border-bottom-color: transparent;
+}
+
+.titlebar-tucked > * {
+  visibility: hidden;
+}
+
+.section-grid-reading .section-main-head {
+  display: none;
 }

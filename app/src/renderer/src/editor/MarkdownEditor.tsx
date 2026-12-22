@@ -69,6 +69,8 @@ export interface MarkdownEditorHandle {
   replaceStep(query: FindQuery, replacement: string): FindResult
   /** Replaces every match; returns how many there were. */
   replaceEvery(query: FindQuery, replacement: string): number
+  /** Selects a range and scrolls it to the middle of the screen, leaving the focus where it is (finding across sections). */
+  selectRange?(from: number, to: number): void
   /** Highlights the sentence being read aloud and keeps it in view, or clears it (null). */
   markSpeech(range: { from: number; to: number } | null): void
   /**
@@ -136,6 +138,8 @@ interface MarkdownEditorProps {
   onChanges?: (changes: ChangeSet, text: string) => void
   /** Shown and selectable, but not editable. Fixed when the editor is made. */
   readOnly?: boolean
+  /** Reading mode: not editable either, but switched on and off in place. */
+  reading?: boolean
 }
 
 const noop = () => {}
@@ -146,11 +150,11 @@ const noop = () => {}
  */
 export function MarkdownEditor({
   ref, path, imageFolder, initialText, placeholder, title = '', live, focusMode, notesView = 'all', onShowNotes, onDocChanged, onSave, onBlur, onFocus, onSelectWord,
-  variant = 'document', extraKeys, onChanges, readOnly = false,
+  variant = 'document', extraKeys, onChanges, readOnly = false, reading = false,
 }: MarkdownEditorProps) {
   const container = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
-  const [compartments] = useState(() => ({ live: new Compartment(), focus: new Compartment(), notes: new Compartment(), title: new Compartment() }))
+  const [compartments] = useState(() => ({ live: new Compartment(), focus: new Compartment(), notes: new Compartment(), title: new Compartment(), reading: new Compartment(), placeholder: new Compartment() }))
   const handleDocChanged = useEffectEvent(onDocChanged)
   const handleSave = useEffectEvent(onSave)
   const handleBlur = useEffectEvent(onBlur)
@@ -234,6 +238,13 @@ export function MarkdownEditor({
     findStep: (direction) => (view.current ? findStep(view.current, direction) : NO_MATCHES),
     replaceStep: (query, replacement) => (view.current ? replaceStep(view.current, query, replacement) : NO_MATCHES),
     replaceEvery: (query, replacement) => (view.current ? replaceEvery(view.current, query, replacement) : 0),
+    selectRange: (from, to) => {
+      const editor = view.current
+      if (!editor) return
+      const length = editor.state.doc.length
+      const anchor = Math.min(from, length)
+      editor.dispatch({ selection: { anchor, head: Math.min(to, length) }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) })
+    },
     markSpeech: (range) => {
       if (view.current) markSpeech(view.current, range)
     },
@@ -273,6 +284,7 @@ export function MarkdownEditor({
         compartments.focus.of([]),
         compartments.notes.of([]),
         compartments.title.of([]),
+        compartments.reading.of([]),
         notesBlocks,
         suggestions,
         editorTheme,
@@ -283,7 +295,7 @@ export function MarkdownEditor({
           run: (editor: EditorView) => keys.current?.find((current) => current.key === binding.key)?.run?.(editor) ?? false,
         })))),
         EditorView.contentAttributes.of({ spellcheck: 'true', autocorrect: 'off', autocapitalize: 'off' }),
-        placeholder ? placeholderText(placeholder) : [],
+        compartments.placeholder.of([]),
         keymap.of([
           { key: 'Mod-s', preventDefault: true, run: () => { handleSave(); return true } },
           { key: 'Mod-b', run: toggleWrap('**') },
@@ -296,6 +308,17 @@ export function MarkdownEditor({
           ...historyKeymap,
           indentWithTab,
         ]),
+        // A right-click outside the selection puts the cursor there, so the text menu's Read aloud
+        // from here starts at it. (Where the text can be edited, the browser does this itself.)
+        EditorView.domEventHandlers({
+          contextmenu(event, editor) {
+            if (editor.state.facet(EditorView.editable)) return false
+            const at = editor.posAtCoords({ x: event.clientX, y: event.clientY })
+            const { from, to } = editor.state.selection.main
+            if (at !== null && (from === to || at < from || at > to)) editor.dispatch({ selection: { anchor: at }, userEvent: 'select.pointer' })
+            return false
+          },
+        }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged && !update.transactions.some((transaction) => transaction.annotation(syncAnnotation))) {
             handleDocChanged()
@@ -304,6 +327,11 @@ export function MarkdownEditor({
           if (update.selectionSet && !update.state.selection.main.empty) {
             const found = wordInContext(update.state)
             if (found) handleSelectWord({ word: found.word, context: found.context })
+          }
+          // In reading mode the editor never takes the focus, so a click is what makes it the
+          // current box: reading aloud then starts where you clicked.
+          if (!update.view.state.facet(EditorView.editable) && update.transactions.some((transaction) => transaction.isUserEvent('select.pointer'))) {
+            handleFocus()
           }
           if (update.focusChanged) {
             if (update.view.hasFocus) handleFocus()
@@ -321,7 +349,11 @@ export function MarkdownEditor({
       editor.destroy()
       view.current = null
     }
-  }, [path, imageFolder, initialText, placeholder, compartments, variant, readOnly])
+  }, [path, imageFolder, initialText, compartments, variant, readOnly])
+
+  useLayoutEffect(() => {
+    view.current?.dispatch({ effects: compartments.placeholder.reconfigure(placeholder ? placeholderText(placeholder) : []) })
+  }, [placeholder, compartments, path, initialText])
 
   useLayoutEffect(() => {
     view.current?.dispatch({ effects: compartments.live.reconfigure(live ? livePreview : []) })
@@ -330,6 +362,14 @@ export function MarkdownEditor({
   useLayoutEffect(() => {
     view.current?.dispatch({ effects: compartments.title.reconfigure(documentTitle(title)) })
   }, [title, compartments, path, initialText])
+
+  // Not editable at all, so it never takes the cursor: live preview then hides all of the markup.
+  useLayoutEffect(() => {
+    const editor = view.current
+    if (!editor) return
+    if (reading && editor.hasFocus) editor.contentDOM.blur()
+    editor.dispatch({ effects: compartments.reading.reconfigure(reading ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []) })
+  }, [reading, compartments, path, initialText])
 
   useLayoutEffect(() => {
     view.current?.dispatch({ effects: compartments.focus.reconfigure(focusMode ? focusModeExtension : []) })

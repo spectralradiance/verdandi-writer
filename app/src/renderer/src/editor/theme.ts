@@ -152,9 +152,24 @@ const live = EditorView.theme({
   '.cm-md-image-broken': { color: 'var(--bad)', fontFamily: 'var(--font-ui)', fontSize: '0.85em' },
 
   '.cm-md-table-source': { fontFamily: 'var(--font-mono)', fontSize: '0.86em' },
-  '.cm-md-table-wrap': { overflowX: 'auto', margin: '0.5em 0', cursor: 'text' },
-  '.cm-md-table': { borderCollapse: 'collapse', fontSize: '0.95em', lineHeight: '1.5' },
+  // A table may run wider than the text: up to twice the column, as far as the editor allows, centered on the column.
+  // 100% is the column; 100cqw is the scroller (the container set below), less a margin of 16px each side.
+  '.cm-scroller': { containerType: 'inline-size' },
+  '.cm-md-table-wrap': {
+    '--table-width': 'max(100%, min(200%, 100cqw - 32px))',
+    display: 'flex',
+    justifyContent: 'safe center',
+    boxSizing: 'border-box',
+    width: 'var(--table-width)',
+    marginTop: '0.5em',
+    marginBottom: '0.5em',
+    marginLeft: 'calc((100% - var(--table-width)) / 2)',
+    overflowX: 'auto',
+    cursor: 'text',
+  },
+  '.cm-md-table': { borderCollapse: 'collapse', fontSize: '0.95em', lineHeight: '1.5', flex: '0 1 auto' },
   '.cm-md-table th, .cm-md-table td': { border: '1px solid var(--border)', padding: '0.3em 0.75em' },
+  '.cm-md-table .cm-md-cell-nowrap': { whiteSpace: 'nowrap' },
   '.cm-md-table th': { backgroundColor: 'var(--surface)', fontWeight: '650' },
   '.cm-md-table code': { fontFamily: 'var(--font-mono)', fontSize: '0.9em' },
 })

@@ -93,7 +93,7 @@ export interface TitleBarColors {
   symbolColor: string
 }
 
-export type MenuCommand = 'settings' | 'toggleSidebar' | 'search' | 'words' | 'ai' | 'toggleLive' | 'focus'
+export type MenuCommand = 'settings' | 'toggleSidebar' | 'search' | 'words' | 'ai' | 'toggleLive' | 'focus' | 'reading'
 
 /** The menu items that are switches, and whether each is on. */
 /** What the right-click menu for text offers (textMenu.ts). */
@@ -104,6 +104,8 @@ export interface TextMenuOptions {
   editable: boolean
   /** Something is selected, so Cut and Copy apply. */
   selection: boolean
+  /** Offer Read aloud from here (start), Stop reading aloud (stop), or neither. */
+  readAloud?: 'start' | 'stop' | null
 }
 
 /** The spell checker's setup, for the Spelling settings page. */
@@ -116,7 +118,7 @@ export interface SpellingState {
   words: string[]
 }
 
-export type MenuState = Partial<Record<'toggleLive' | 'focus', boolean>>
+export type MenuState = Partial<Record<'toggleLive' | 'focus' | 'reading', boolean>>
 
 export interface WorkspaceState {
   roots: string[]
@@ -399,6 +401,8 @@ export interface VerdandiApi {
     setTextMenu(options: TextMenuOptions | null): void
     /** Open in dictionary was chosen in the text menu. */
     onTextMenuDictionary(listener: (word: string) => void): () => void
+    /** Read aloud from here, or Stop reading aloud, was chosen in the text menu. */
+    onTextMenuReadAloud(listener: () => void): () => void
     /** Ticks the View menu's switches to match the window. */
     setMenuState(state: MenuState): void
     /** Colors the system's window buttons to match the title bar (Windows and Linux). */
@@ -492,7 +496,7 @@ export interface VerdandiApi {
     list(): Promise<ChatSummary[]>
     load(id: string): Promise<SavedChat | null>
     /** Returns the chat's summary, or null when it has no messages yet (and so isn't kept). */
-    save(chat: Pick<SavedChat, 'id' | 'createdAt' | 'turns' | 'transcript'>): Promise<ChatSummary | null>
+    save(chat: Pick<SavedChat, 'id' | 'createdAt' | 'profileId' | 'turns' | 'transcript'>): Promise<ChatSummary | null>
     remove(id: string): Promise<void>
   }
   /** Models in Ollama, managed through its API from the main process. */
@@ -570,6 +574,7 @@ export const IPC = {
   windowMenu: 'window:menu',
   windowTextMenuContext: 'window:text-menu-context',
   windowTextMenuDictionary: 'window:text-menu-dictionary',
+  windowTextMenuReadAloud: 'window:text-menu-read-aloud',
   windowMenuNames: 'window:menu-names',
   windowMenuState: 'window:menu-state',
   windowTitleBar: 'window:title-bar',

@@ -58,6 +58,13 @@ const api: VerdandiApi = {
         ipcRenderer.removeListener(IPC.windowTextMenuDictionary, handler)
       }
     },
+    onTextMenuReadAloud: (listener) => {
+      const handler = (): void => listener()
+      ipcRenderer.on(IPC.windowTextMenuReadAloud, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC.windowTextMenuReadAloud, handler)
+      }
+    },
     setMenuState: (state) => ipcRenderer.send(IPC.windowMenuState, state),
     setTitleBarColors: (colors) => ipcRenderer.send(IPC.windowTitleBar, colors),
   },
