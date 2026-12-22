@@ -52,6 +52,40 @@ export function parseTable(source: string): ParsedTable {
   return { header, alignments, rows }
 }
 
+/** A cell's length as it reads, without its markup. */
+function visibleLength(cell: string): number {
+  return cell.replace(/\*\*|~~|[*`]/g, '').trim().length
+}
+
+/** Longest cell a column may have and still be kept on one line. */
+export const SHORT_COLUMN = 40
+/** Most characters the unwrapped columns may take together, so the long ones keep room to wrap in. */
+export const SHORT_COLUMNS_TOTAL = 110
+
+/**
+ * Which columns to keep on one line: the long columns wrap anyway, so the short ones (names, numbers, lists of
+ * a few words) are kept whole and the long ones take what is left. The column with the longest cell always wraps.
+ * Short columns are taken from the shortest up while together they fit in SHORT_COLUMNS_TOTAL.
+ */
+export function unwrappedColumns(table: ParsedTable): boolean[] {
+  const widths = table.header.map((head, column) =>
+    Math.max(visibleLength(head), ...table.rows.map((row) => visibleLength(row[column] ?? ''))),
+  )
+  const result = widths.map(() => false)
+  const longest = widths.indexOf(Math.max(...widths))
+  const candidates = widths
+    .map((width, column) => ({ width, column }))
+    .filter(({ width, column }) => column !== longest && width <= SHORT_COLUMN)
+    .sort((a, b) => a.width - b.width)
+  let total = 0
+  for (const { width, column } of candidates) {
+    if (total + width > SHORT_COLUMNS_TOTAL) break
+    total += width
+    result[column] = true
+  }
+  return result
+}
+
 /** Minimal inline rendering for cells: strong, emphasis, code and strikethrough. */
 function renderInline(text: string, parent: HTMLElement): void {
   const pattern = /(\*\*[^*]+\*\*|\*[^*\s][^*]*\*|`[^`]+`|~~[^~]+~~)/g
@@ -85,7 +119,9 @@ export class TableWidget extends WidgetType {
   }
 
   toDOM(view: EditorView): HTMLElement {
-    const { header, alignments, rows } = parseTable(this.source)
+    const parsed = parseTable(this.source)
+    const { header, alignments, rows } = parsed
+    const unwrapped = unwrappedColumns(parsed)
     const wrapper = document.createElement('div')
     wrapper.className = 'cm-md-table-wrap'
     wrapper.title = 'Click to edit the table source'
@@ -96,6 +132,7 @@ export class TableWidget extends WidgetType {
       const cell = document.createElement(tag)
       const align = alignments[column]
       if (align) cell.style.textAlign = align
+      if (unwrapped[column]) cell.classList.add('cm-md-cell-nowrap')
       renderInline(text, cell)
       row.append(cell)
     }

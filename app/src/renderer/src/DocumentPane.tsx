@@ -110,6 +110,8 @@ interface DocumentPaneProps {
   path: string
   live: boolean
   focusMode: boolean
+  /** Reading mode: shown fully rendered and not editable, without the section controls. */
+  reading?: boolean
   headerActions?: ReactNode
   onInfo: (info: DocumentInfo | null) => void
   onHeadings?: (headings: Heading[]) => void
@@ -168,7 +170,7 @@ interface DiskState {
 }
 
 export function DocumentPane({
-  ref, path, live, focusMode, headerActions,
+  ref, path, live, focusMode, reading = false, headerActions,
   onInfo, onHeadings, onSections, onDirtyChange, onFocus, onSelectWord, onClose, keepAsFile = false, onConverted,
   readingAloud = false, onReadAloud,
 }: DocumentPaneProps) {
@@ -563,7 +565,7 @@ export function DocumentPane({
   return (
     <section className="document">
       {finding && loaded && (
-        <FindBox key={finding.seed} seed={finding.seed} focusKey={finding.key} readOnly={mode === 'read'}
+        <FindBox key={finding.seed} seed={finding.seed} focusKey={finding.key} readOnly={mode === 'read' || reading}
           target={() => editor.current} onClose={() => setFinding(null)} />
       )}
       {/* The document's folder and buttons live in the title bar, its save state in the status bar, its name over its column (SectionGrid). */}
@@ -576,10 +578,10 @@ export function DocumentPane({
         </span>
       </InChrome>
       <InChrome slot="actions">
-        {exists && (
+        {exists && !reading && (
           <button type="button" className="tool-button history-button" onClick={() => setHistoryOpen(true)} title="History: earlier versions of this file" aria-label="History"><History size={16} strokeWidth={1.8} aria-hidden="true" /></button>
         )}
-        {loaded && view && mode !== 'convert' && (
+        {loaded && view && mode !== 'convert' && !reading && (
           <ViewControls
             view={view}
             onView={changeView}
@@ -717,8 +719,9 @@ export function DocumentPane({
           path={path}
           title={fileName.replace(/\.[^.]+$/, '')}
           initialText={loaded.document.text}
-          live={live}
+          live={live || reading}
           focusMode={focusMode}
+          reading={reading}
           layers={loaded.document.layers ?? null}
           view={view}
           onViewChange={changeView}
@@ -729,8 +732,8 @@ export function DocumentPane({
             </div>
           )}
           fields={loaded.document.fields}
-          onManageLayers={loaded.document.folder && mode === 'edit' ? () => setDialog('layers') : undefined}
-          onEditFields={loaded.document.folder && mode === 'edit' ? (id, title) => setEditingFields({ id, title }) : undefined}
+          onManageLayers={loaded.document.folder && mode === 'edit' && !reading ? () => setDialog('layers') : undefined}
+          onEditFields={loaded.document.folder && mode === 'edit' && !reading ? (id, title) => setEditingFields({ id, title }) : undefined}
           onDocChanged={onDocChanged}
           onSave={() => void save()}
           onBlur={() => void save()}

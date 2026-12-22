@@ -55,6 +55,7 @@ export function buildAppMenu(actions: MenuActions): Menu {
         { type: 'separator' },
         toggle('&Live Preview', 'toggleLive', 'CmdOrCtrl+/'),
         toggle('&Focus Mode', 'focus', 'F8'),
+        toggle('&Reading Mode', 'reading', 'CmdOrCtrl+E'),
         { type: 'separator' },
         { role: 'resetZoom' },
         { role: 'zoomIn' },

@@ -1,4 +1,4 @@
-import type { ChangeSet } from '@codemirror/state'
+import { ChangeSet } from '@codemirror/state'
 import type { EditorView, KeyBinding } from '@codemirror/view'
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Ellipsis, Layers as LayersIcon, PanelRightClose, PanelRightOpen, Rows3, X } from 'lucide-react'
 import { type CSSProperties, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -8,7 +8,8 @@ import { type Layer, layerLabel } from '../../../shared/layers'
 import type { LayerNames } from '../../../shared/notes'
 import { besideLayer, type DocumentView, layerShown, matchesFilter, moveLayerTab, orderKinds, placeLayer } from '../../../shared/views'
 import { DropdownMenu, type MenuItem } from '../menu'
-import type { FindQuery } from './find'
+import type { FindQuery, FindResult } from './find'
+import { findMatches, type Match, type Place, queryPattern, replacementFor, replaceMatches, stepIndex } from './findAll'
 import { GalleryCell } from './GalleryCell'
 import { MarkdownEditor, type MarkdownEditorHandle, type WordInContext } from './MarkdownEditor'
 import {
@@ -84,6 +85,8 @@ export interface SectionGridProps {
   focusMode: boolean
   /** Shows the document without letting it be edited (an ordinary note, not a Verdandi document). */
   readOnly?: boolean
+  /** Reading mode: like read-only, but switched on and off while the editors stay open. */
+  reading?: boolean
   onDocChanged: () => void
   onSave: () => void
   onBlur: () => void
@@ -130,9 +133,11 @@ function makeRow(
 }
 
 export function SectionGrid({
-  ref, path, initialText, title, heading, layers, view, onViewChange, fields, live, focusMode, readOnly = false,
+  ref, path, initialText, title, heading, layers, view, onViewChange, fields, live, focusMode, readOnly: fixedReadOnly = false, reading: readingMode = false,
   onDocChanged, onSave, onBlur, onFocus, onSelectWord, onManageLayers, onEditFields,
 }: SectionGridProps) {
+  // What can't be edited: an ordinary note, or any document in reading mode.
+  const readOnly = fixedReadOnly || readingMode
   // The layers are fixed for the grid's life: changing them reloads the document.
   const [model] = useState(() => {
     const names = layers ? layers.map((layer) => layer.name) : ['notes']
@@ -350,6 +355,10 @@ export function SectionGrid({
       return
     }
     handles.current.set(key, handle)
+    // An editor made while finding (scrolled near) shows the matches too.
+    if (findQuery.current && findKind.current && key.endsWith(`:${findKind.current}`)) {
+      window.setTimeout(() => handle.find(findQuery.current), 0)
+    }
     const work = pending.current.get(key)
     if (work) {
       pending.current.delete(key)
@@ -455,18 +464,99 @@ export function SectionGrid({
     ]
   }, [moveBetweenRows, withCell, splitAtCursor, primary, sideKinds, gallery])
 
-  /** The box being searched by the find box, and what it looks for. */
-  const findTarget = useRef<MarkdownEditorHandle | null>(null)
+  /**
+   * Find (Ctrl+F) looks through one layer in every section: the layer of the box that last had the focus,
+   * else the main one. Each editor highlights its own matches; the grid counts them all and steps between them.
+   */
   const findQuery = useRef<FindQuery | null>(null)
-  /** The box to find in: the one that last had the focus, given the find box's query if it is new to it. */
-  const finder = () => {
-    const handle = activeHandle() ?? null
-    if (handle !== findTarget.current) {
-      findTarget.current?.find(null)
-      findTarget.current = handle
-      if (handle && findQuery.current) handle.find(findQuery.current)
+  const findKind = useRef<CellKind | null>(null)
+  /** The match the find box last went to. */
+  const findAt = useRef<Match | null>(null)
+  /** The section and layer where a match was last selected (kept when the query changes, to clear it there). */
+  const findSelected = useRef<{ id: number; kind: CellKind; at: number } | null>(null)
+  const NO_FIND: FindResult = { total: 0, current: 0, invalid: false }
+
+  const findLayer = (): CellKind => {
+    const current = active.current
+    return current && !gallery.includes(current.kind) ? current.kind : primary
+  }
+
+  /** Each section's text in the layer (null for sections the view's filter or hidden list leaves out). */
+  const findTexts = (kind: CellKind) => rows.current.map((row) => {
+    if (view.hidden.includes(row.key)) return null
+    if (fields && row.key in fields && !matchesFilter(fields[row.key], view.filter)) return null
+    return row.cells[kind]?.text ?? null
+  })
+
+  const findState = (): { kind: CellKind; matches: Match[]; invalid: boolean } => {
+    const kind = findKind.current ?? findLayer()
+    const pattern = queryPattern(findQuery.current)
+    if (!(pattern instanceof RegExp)) return { kind, matches: [], invalid: pattern === 'invalid' }
+    return { kind, matches: findMatches(findTexts(kind), pattern), invalid: false }
+  }
+
+  const findResultNow = (): FindResult => {
+    const { matches, invalid } = findState()
+    const at = findAt.current
+    const current = at ? matches.findIndex((match) => match.row === at.row && match.from === at.from && match.to === at.to) + 1 : 0
+    return { total: matches.length, current, invalid }
+  }
+
+  /** Highlights the query in every editor of the layer, and clears it from the others. */
+  const highlightFind = () => {
+    for (const row of rows.current) {
+      for (const kind of kinds) {
+        handles.current.get(cellKey(row.id, kind))?.find(kind === findKind.current ? findQuery.current : null)
+      }
     }
-    return handle
+  }
+
+  /** Where to step from: the match last gone to, else the cursor in the layer, else the top of the screen. */
+  const findPlace = (kind: CellKind): Place | null => {
+    const at = findAt.current
+    if (at) return { row: at.row, offset: at.from }
+    const current = active.current
+    const handle = current && current.kind === kind ? handles.current.get(cellKey(current.id, kind)) : undefined
+    const index = current ? rows.current.findIndex((row) => row.id === current.id) : -1
+    if (handle && index >= 0 && cellOnScreen(current!.id, kind)) return { row: index, offset: handle.selectionStart() }
+    const first = rows.current.findIndex((row) => cellOnScreen(row.id, primary))
+    return first >= 0 ? { row: first, offset: 0 } : null
+  }
+
+  /** Goes to a match: shows its section, selects it, and keeps the focus in the find box. */
+  const goToMatch = (kind: CellKind, match: Match) => {
+    // The section left behind keeps no selection: it would show as a match (and its look-alikes highlighted).
+    findAt.current = match
+    const row = rows.current[match.row]
+    if (!row) return
+    const left = findSelected.current
+    if (left && (left.id !== row.id || left.kind !== kind)) handles.current.get(cellKey(left.id, left.kind))?.selectRange?.(left.at, left.at)
+    findSelected.current = { id: row.id, kind, at: match.from }
+    active.current = { id: row.id, kind }
+    withCell(row.id, kind, (handle) => {
+      handle.find(findQuery.current)
+      handle.selectRange?.(match.from, match.to)
+    })
+  }
+
+  const findStepAll = (direction: 1 | -1, from?: Place, strict = true): FindResult => {
+    const { kind, matches, invalid } = findState()
+    const index = stepIndex(matches, from ?? findPlace(kind), direction, from ? false : strict && findAt.current !== null)
+    if (index < 0) return { total: 0, current: 0, invalid }
+    goToMatch(kind, matches[index])
+    return { total: matches.length, current: index + 1, invalid }
+  }
+
+  /** Writes new text into some sections of the layer, as one undoable change. */
+  const replaceInRows = (kind: CellKind, edits: Map<number, string>) => {
+    const next = rows.current.map((row, index) => {
+      const text = edits.get(index)
+      if (text === undefined) return row
+      const cell = row.cells[kind]
+      const changes = ChangeSet.of({ from: 0, to: cell.text.length, insert: text }, cell.text.length)
+      return { ...row, text: sectionText(applyChange(cell, text, changes)) }
+    })
+    applyText(joinSections(next), true)
   }
 
   const activeHandle = () => {
@@ -610,19 +700,46 @@ export function SectionGrid({
       }
     },
     hasFocus: () => [...handles.current.values()].some((handle) => handle.hasFocus()),
-    // Find works in the box that last had the focus; moving to another box moves the highlights with it.
+    // Find looks through the whole document (one layer, every section); see findState.
     find: (query) => {
-      findQuery.current = query
-      if (!query) {
-        findTarget.current?.find(null)
-        findTarget.current = null
-        return { total: 0, current: 0, invalid: false }
+      const next = query && query.text ? query : null
+      // The find box sends the query again before each step: the same query keeps its place.
+      if (next && findQuery.current && JSON.stringify(next) === JSON.stringify(findQuery.current) && findKind.current === findLayer()) {
+        return findResultNow()
       }
-      return finder()?.find(query) ?? { total: 0, current: 0, invalid: false }
+      findQuery.current = next
+      findAt.current = null
+      findKind.current = findQuery.current ? findLayer() : null
+      highlightFind()
+      return findQuery.current ? findResultNow() : NO_FIND
     },
-    findStep: (direction) => finder()?.findStep(direction) ?? { total: 0, current: 0, invalid: false },
-    replaceStep: (query, replacement) => finder()?.replaceStep(query, replacement) ?? { total: 0, current: 0, invalid: false },
-    replaceEvery: (query, replacement) => finder()?.replaceEvery(query, replacement) ?? 0,
+    findStep: (direction) => (findQuery.current ? findStepAll(direction) : NO_FIND),
+    replaceStep: (query, replacement) => {
+      if (!findQuery.current) return NO_FIND
+      const { kind, matches } = findState()
+      const at = findAt.current
+      const match = at ? matches.find((item) => item.row === at.row && item.from === at.from && item.to === at.to) : undefined
+      // Nothing selected yet: the first press goes to the match, the next replaces it.
+      if (!match) return findStepAll(1)
+      const text = rows.current[match.row].cells[kind].text
+      const insert = replacementFor(text, match, query, replacement)
+      findAt.current = null
+      replaceInRows(kind, new Map([[match.row, text.slice(0, match.from) + insert + text.slice(match.to)]]))
+      highlightFind()
+      return findStepAll(1, { row: match.row, offset: match.from + insert.length })
+    },
+    replaceEvery: (query, replacement) => {
+      if (!findQuery.current) return 0
+      const { kind, matches } = findState()
+      const byRow = new Map<number, Match[]>()
+      for (const match of matches) byRow.set(match.row, [...(byRow.get(match.row) ?? []), match])
+      const edits = new Map<number, string>()
+      for (const [row, list] of byRow) edits.set(row, replaceMatches(rows.current[row].cells[kind].text, list, query, replacement))
+      findAt.current = null
+      if (edits.size) replaceInRows(kind, edits)
+      highlightFind()
+      return matches.length
+    },
     markSpeech: (range) => activeHandle()?.markSpeech(range),
     // Reading aloud: one layer of the sections in view (not collapsed ones), to the end. It
     // starts at the selection (or cursor) in the focused layer if that is on screen, so any
@@ -862,7 +979,8 @@ export function SectionGrid({
     element.scrollTo({ top: element.scrollTop + offset })
   }
   const readingRow = meta.rows.find((rowMeta) => rowMeta.key === reading)
-  const readingTitle = readingRow ? readingRow.title ?? 'Before the first section' : title
+  // In reading mode the text before the first section goes by the document's name.
+  const readingTitle = readingRow ? readingRow.title ?? (readingMode ? title : 'Before the first section') : title
   const jumpItems: MenuItem[] = meta.rows.flatMap((rowMeta, index): MenuItem[] => (
     visible[index] ? [{ label: rowMeta.title ?? 'Before the first section', checked: rowMeta.key === reading, onClick: () => scrollToSection(rowMeta.key) }] : []
   ))
@@ -940,7 +1058,8 @@ export function SectionGrid({
     const filled = rowMeta.filled.split('\n')
     return sideKinds.filter((kind) => filled.includes(kind))
   }
-  const open = openId !== null && !pageMode && meta.rows.some((rowMeta) => rowMeta.id === openId)
+  // Reading mode shows the text alone: no layers column, no layers beside it.
+  const open = openId !== null && !pageMode && !readingMode && meta.rows.some((rowMeta) => rowMeta.id === openId)
   /** Opens the layers column on the section being read (or the first one in view), or closes it. */
   const toggleSide = () => {
     if (open) {
@@ -965,9 +1084,11 @@ export function SectionGrid({
     imageFolder: layers ? path : undefined,
     gallery,
     sectionName: rowMeta.title ?? 'the text before the first section',
+    preface: rowMeta.title === null,
     live,
     focusMode,
-    readOnly,
+    readOnly: fixedReadOnly,
+    reading: readingMode,
     register,
     keys: keysFor(rowMeta.id, kind),
     onChanges: (changes: ChangeSet, text: string) => onCellChanges(rowMeta.id, kind, changes, text),
@@ -984,7 +1105,7 @@ export function SectionGrid({
   })
 
   const classes = [
-    'section-grid', live ? 'section-grid-live' : '', `primary-${primary === 'output' ? 'output' : 'layer'}`, pageMode && sideKinds.length ? '' : 'secondary-off',
+    'section-grid', live ? 'section-grid-live' : '', readingMode ? 'section-grid-reading' : '', `primary-${primary === 'output' ? 'output' : 'layer'}`, pageMode && !readingMode && sideKinds.length ? '' : 'secondary-off',
     pageMode ? 'page-mode' : '',
     // A list layer first reads as one outline of the whole document.
     layers?.find((layer) => layer.name === primary)?.kind === 'list' ? 'primary-list' : '',
@@ -1002,7 +1123,7 @@ export function SectionGrid({
         {/* As the right column has its section's name over its tabs, this one has the document's. */}
         <div className="section-side-head section-main-head">
           <div className="section-side-name section-main-name">{heading ?? title}</div>
-          {!pageMode && sideKinds.length > 0 && (
+          {!pageMode && !readingMode && sideKinds.length > 0 && (
             <button type="button" className="icon-button section-head-button" onClick={toggleSide} aria-pressed={open}
               aria-label={open ? 'Close the layers column' : 'Open the layers column'}
               title={open ? 'Close the layers column' : 'Open the layers of the section you are reading, in a column on the right (Ctrl+Alt+N from a section)'}>
@@ -1016,7 +1137,7 @@ export function SectionGrid({
             </button>
           )}
         </div>
-        <div className="section-side-tabs section-main-tabs" role="tablist" aria-label="Focus layer: the one each section shows first" onKeyDown={tabKeys}>
+        {!readingMode && <div className="section-side-tabs section-main-tabs" role="tablist" aria-label="Focus layer: the one each section shows first" onKeyDown={tabKeys}>
           {shownKinds.map((kind) => (
             <button key={kind} type="button" role="tab" className={`section-tab${dropClass(kind)}`} {...tabDrag(kind)}
               aria-selected={kind === primary} tabIndex={kind === primary ? 0 : -1}
@@ -1025,7 +1146,7 @@ export function SectionGrid({
               {kindLabel(kind)}
             </button>
           ))}
-        </div>
+        </div>}
         {showBar && (
           <div className="section-bar-reading">
             {jumpItems.length > 0 ? (
@@ -1071,8 +1192,8 @@ export function SectionGrid({
             named={rowMeta.named}
             heading={rowMeta.heading}
             primary={primary}
-            side={pageSide}
-            layers={pageMode || sideKinds.length === 0 ? null : {
+            side={readingMode ? [] : pageSide}
+            layers={pageMode || readingMode || sideKinds.length === 0 ? null : {
               open: openId === rowMeta.id,
               filled: filledOf(rowMeta),
               onToggle: () => showLayers(openId === rowMeta.id ? null : rowMeta.id),
@@ -1148,9 +1269,14 @@ interface CellProps {
   gallery: readonly CellKind[]
   /** The section's name, for labels. */
   sectionName: string
+  /** The text before the first section, which needs no prompt to write in it. */
+  preface: boolean
   live: boolean
   focusMode: boolean
+  /** Fixed when the editors are made (an ordinary note). */
   readOnly: boolean
+  /** Reading mode, switched on and off in place. */
+  reading: boolean
   register: (key: string, handle: MarkdownEditorHandle | null) => void
   keys: KeyBinding[]
   onChanges: (changes: ChangeSet, text: string) => void
@@ -1173,10 +1299,11 @@ function Cell({ id, kind, initialText, props }: { id: number; kind: CellKind; in
       path={props.path}
       imageFolder={props.imageFolder}
       initialText={initial}
-      placeholder={placeholderFor(kind)}
+      placeholder={props.reading || props.preface ? undefined : placeholderFor(kind)}
       live={props.live}
       focusMode={props.focusMode}
       readOnly={props.readOnly}
+      reading={props.reading}
       extraKeys={props.keys}
       onChanges={onText ? (changes, text) => {
         props.onChanges(changes, text)
@@ -1191,7 +1318,7 @@ function Cell({ id, kind, initialText, props }: { id: number; kind: CellKind; in
   )
   if (props.gallery.includes(kind) && props.imageFolder) {
     return (
-      <GalleryCell folder={props.imageFolder} readOnly={props.readOnly} initialText={initial} register={attach} editor={editor}
+      <GalleryCell folder={props.imageFolder} readOnly={props.readOnly || props.reading} initialText={initial} register={attach} editor={editor}
         label={`${kindLabel(kind)} of ${props.sectionName}`} />
     )
   }

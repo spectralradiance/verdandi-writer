@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react'
 
-import type { AiEvent, AiSettingsState, AiTask } from '../../shared/ai'
+import type { AiEvent, AiProfile, AiSettingsState, AiTask } from '../../shared/ai'
 import { chatTitle } from '../../shared/chat'
 import type { SidecarStatus } from '../../shared/ipc'
 import { describeMetrics, measureText, type TextMetrics } from '../../shared/readability'
@@ -102,6 +102,33 @@ const WORD_INSTRUCTIONS = [
 
 type PanelView = 'tools' | 'chat'
 
+const TOOLS_MODEL_PREF = 'aiToolsModel'
+
+/** The model a chat or the Tools tab uses: one chosen model, never a routing order, so nothing falls back. */
+function ModelPicker({ value, onChange, profiles, configured, disabled }: {
+  value: string | null
+  onChange: (profileId: string) => void
+  profiles: AiProfile[]
+  configured: (providerId: string) => boolean
+  disabled?: boolean
+}) {
+  const known = profiles.some((profile) => profile.id === value)
+  return (
+    <label className="ai-field">
+      Model
+      <select value={known ? value! : ''} disabled={disabled} onChange={(event) => onChange(event.target.value)}
+        title={disabled ? 'The model can be changed once the reply has finished' : undefined}>
+        {!known && <option value="" disabled>{value ? 'Its model was removed: choose one…' : 'Choose a model…'}</option>}
+        {profiles.map((profile) => (
+          <option key={profile.id} value={profile.id}>
+            {profile.label}{configured(profile.provider) ? '' : ' — not set up'}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
 interface AiPanelProps {
   workspace: AiWorkspace
   status: SidecarStatus | null
@@ -114,7 +141,12 @@ interface AiPanelProps {
 export function AiPanel({ workspace, status, onOpenSettings, onReadAloud }: AiPanelProps) {
   const providers = status?.health?.providers ?? []
   const [settings, setSettings] = useState<AiSettingsState | null>(null)
-  const [profileId, setProfileId] = useState('')
+  // The Tools tab's model, remembered between sessions. Each chat keeps its own (chatStore).
+  const [profileId, setProfileIdState] = useState(() => readPref(TOOLS_MODEL_PREF) ?? '')
+  const setProfileId = (id: string) => {
+    writePref(TOOLS_MODEL_PREF, id || null)
+    setProfileIdState(id)
+  }
   const [instruction, setInstruction] = useState<(typeof WORD_INSTRUCTIONS)[number]['id']>('vary')
   const [run, setRun] = useState<RunState | null>(null)
   const [message, setMessage] = useState<string | null>(null)
@@ -163,8 +195,13 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud }: AiPa
 
   const start = async (task: AiTask, variables: Record<string, string>, extra: Partial<RunState>) => {
     setMessage(null)
+    if (!profiles.some((profile) => profile.id === profileId)) {
+      setMessage('Choose a model first.')
+      return
+    }
     try {
-      const id = await window.verdandi.ai.run({ task, variables, profileId: profileId || undefined })
+      // The chosen model only: no routing order and no fallback.
+      const id = await window.verdandi.ai.run({ task, variables, profileId, profileOnly: true })
       current.current = id
       const initial: RunState = { id, task, status: 'running', text: '', start: null, notices: [], error: null, usage: null, ...extra }
       const state = (log.current.get(id) ?? []).reduce(reduce, initial)
@@ -232,19 +269,6 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud }: AiPa
     : ''
 
   const serverLine = <AiServerLine status={status} onOpen={() => onOpenSettings('ai-server')} />
-  const modelField = (
-    <label className="ai-field">
-      Model
-      <select value={profileId} onChange={(event) => setProfileId(event.target.value)}>
-        <option value="">Automatic (routing order)</option>
-        {profiles.map((profile) => (
-          <option key={profile.id} value={profile.id}>
-            {profile.label}{configured(profile.provider) ? '' : ' — not set up'}
-          </option>
-        ))}
-      </select>
-    </label>
-  )
 
   return (
     <div className="lexical-panel ai-panel" aria-label="AI">
@@ -259,11 +283,11 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud }: AiPa
       </div>
 
       {view === 'chat' ? (
-        <AiChat workspace={workspace} profileId={profileId} top={<>{serverLine}{modelField}</>} onReadAloud={onReadAloud} />
+        <AiChat workspace={workspace} profiles={profiles} configured={configured} top={serverLine} onReadAloud={onReadAloud} />
       ) : (
         <div className="lexical-body">
           {serverLine}
-          {modelField}
+          <ModelPicker value={profileId} onChange={setProfileId} profiles={profiles} configured={configured} />
           <p className="lexical-hint">{workspace.focus ? `Working on: ${workspace.focus.label}` : 'Click into a document to work on it.'}</p>
 
           <div className="ai-actions">
@@ -333,7 +357,13 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud }: AiPa
   )
 }
 
-function AiChat({ workspace, profileId, top, onReadAloud }: { workspace: AiWorkspace; profileId: string; top: ReactNode; onReadAloud?: (source: ReadingSource) => void }) {
+function AiChat({ workspace, profiles, configured, top, onReadAloud }: {
+  workspace: AiWorkspace
+  profiles: AiProfile[]
+  configured: (providerId: string) => boolean
+  top: ReactNode
+  onReadAloud?: (source: ReadingSource) => void
+}) {
   const chat = useSyncExternalStore(chatStore.subscribe, chatStore.snapshot)
   const [draft, setDraft] = useState('')
   const [attach, setAttach] = useState(true)
@@ -342,6 +372,7 @@ function AiChat({ workspace, profileId, top, onReadAloud }: { workspace: AiWorks
   const log = useRef<HTMLDivElement>(null)
   const busy = chat.busy
   const attachment = useAttachment(workspace)
+  const hasModel = profiles.some((profile) => profile.id === chat.profileId)
 
   const setAgent = (on: boolean) => {
     writePref('aiAgent', on ? 'on' : null)
@@ -355,12 +386,12 @@ function AiChat({ workspace, profileId, top, onReadAloud }: { workspace: AiWorks
 
   const send = () => {
     const message = draft.trim()
-    if (!message || busy) return
+    if (!message || busy || !hasModel) return
     const active = workspace.readActive()
     const attached = attach ? chatAttachment(active, workspace.focus?.label ?? null) : null
     const variables = { document: active?.document ?? '', section: active?.section ? `Section: ${active.section}` : '', context: attached?.context ?? '' }
     setDraft('')
-    void chatStore.send(message, variables, { profileId: profileId || undefined, contextLabel: attached?.sentLabel, agent: agent ? workspace.agent : null })
+    void chatStore.send(message, variables, { contextLabel: attached?.sentLabel, agent: agent ? workspace.agent : null })
   }
 
   return (
@@ -368,6 +399,7 @@ function AiChat({ workspace, profileId, top, onReadAloud }: { workspace: AiWorks
       <ReadAloudMenu onReadAloud={onReadAloud}>
       <div className="ai-chat-log" ref={log} {...{ [READ_ROOT]: '' }}>
         {top}
+        <ModelPicker value={chat.profileId} onChange={(id) => chatStore.setProfile(id)} profiles={profiles} configured={configured} disabled={busy} />
         <div className="ai-chat-bar">
           <button type="button" className="link-button" aria-expanded={showHistory} onClick={() => setShowHistory((shown) => !shown)}
             title="Chats are saved as you go; open an earlier one to read or continue it">
@@ -447,7 +479,7 @@ function AiChat({ workspace, profileId, top, onReadAloud }: { workspace: AiWorks
           </div>
           {busy
             ? <button type="button" onClick={() => chatStore.cancel()}>Stop</button>
-            : <button type="submit" className="primary" disabled={!draft.trim()}>Send</button>}
+            : <button type="submit" className="primary" disabled={!draft.trim() || !hasModel} title={hasModel ? undefined : 'Choose a model for this chat first'}>Send</button>}
         </div>
       </form>
     </div>

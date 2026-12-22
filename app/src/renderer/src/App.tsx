@@ -28,7 +28,7 @@ import { installTextMenu } from './textMenu'
 import { OutlinePanel } from './OutlinePanel'
 import { useOutline } from './useOutline'
 import { type SidebarTab, WorkspaceTree } from './WorkspaceTree'
-import { ChartColumn, X } from 'lucide-react'
+import { ChartColumn, Glasses, PenLine, X } from 'lucide-react'
 
 const LEFT_WIDTH = { initial: 260, min: 180, max: 560 }
 const RIGHT_WIDTH = { initial: 340, min: 260, max: 720 }
@@ -74,6 +74,8 @@ export function App() {
   const [target, setTarget] = useState<OpenTarget | null>(() => parseTarget(readPref('openTarget')))
   const [live, setLive] = useState(() => readPref('live') !== 'false')
   const [focusMode, setFocusMode] = useState(false)
+  /** Reading mode: the document fully rendered and not editable, without the section controls. */
+  const [readingMode, setReadingMode] = useState(() => readPref('readingMode') === 'true')
   const [active, setActive] = useState<ActivePane | null>(null)
   const [infos, setInfos] = useState<Record<string, DocumentInfo | null>>({})
   const [docSections, setDocSections] = useState<Record<string, SectionSummary[]>>({})
@@ -293,8 +295,44 @@ export function App() {
     })
   }, [])
   const toggleFocus = useCallback(() => setFocusMode((value) => !value), [])
-  // Live preview and focus mode are switches in the View menu: it shows them ticked.
-  useEffect(() => window.verdandi.window.setMenuState({ toggleLive: live, focus: focusMode }), [live, focusMode])
+  const toggleReading = useCallback(() => setReadingMode((value) => !value), [])
+  useEffect(() => writePref('readingMode', String(readingMode)), [readingMode])
+  /** In reading mode the title bar is put away; Alt or Escape brings it back until the next click elsewhere. */
+  const [barShown, setBarShown] = useState(false)
+  const [barReading, setBarReading] = useState(readingMode)
+  if (barReading !== readingMode) {
+    setBarReading(readingMode)
+    setBarShown(false)
+  }
+  const tucked = readingMode && !barShown
+  useEffect(() => {
+    if (!readingMode) return
+    // Alt pressed and let go on its own, as Windows shows a hidden menu bar.
+    let altAlone = false
+    const onDown = (event: KeyboardEvent) => {
+      altAlone = event.key === 'Alt' && !event.ctrlKey && !event.shiftKey && !event.metaKey
+    }
+    const onUp = (event: KeyboardEvent) => {
+      if (event.key === 'Alt' && altAlone) setBarShown((shown) => !shown)
+      altAlone = false
+    }
+    const onPointer = (event: PointerEvent) => {
+      if (!(event.target instanceof Element && event.target.closest('.titlebar'))) setBarShown(false)
+    }
+    window.addEventListener('keydown', onDown, true)
+    window.addEventListener('keyup', onUp, true)
+    window.addEventListener('pointerdown', onPointer, true)
+    return () => {
+      window.removeEventListener('keydown', onDown, true)
+      window.removeEventListener('keyup', onUp, true)
+      window.removeEventListener('pointerdown', onPointer, true)
+    }
+  }, [readingMode])
+  // Live preview, focus mode and reading mode are switches in the View menu: it shows them ticked.
+  useEffect(
+    () => window.verdandi.window.setMenuState({ toggleLive: live, focus: focusMode, reading: readingMode }),
+    [live, focusMode, readingMode],
+  )
 
   const changePreferences = useCallback((next: Preferences) => {
     applyAppearance(next)
@@ -344,7 +382,6 @@ export function App() {
     setLexicalQuery({ word, context: '', source: inEditor ? active?.path ?? null : null })
     showDrawer('words')
   })
-  useEffect(() => installTextMenu(openInDictionary), [])
 
   /** Reads aloud from the selection in rendered text (the AI panel), else in the open document; stops if already reading. */
   const readAloudHere = useCallback(() => {
@@ -356,6 +393,20 @@ export function App() {
       return pane && target ? { source: pane.speechSource(), path: target.path, started: Date.now() } : null
     })
   }, [target])
+
+  // The text menu's Read aloud from here: in a document it (re)starts at the place right-clicked
+  // (MarkdownEditor moves the cursor there); elsewhere, while reading, it offers to stop.
+  const lastTextMenu = useRef<'start' | 'stop' | null>(null)
+  const textMenuOffer = useEffectEvent((inDocument: boolean) => (inDocument && target ? 'start' : reading ? 'stop' : null))
+  const textMenuRun = useEffectEvent(() => {
+    const pane = target ? panes.current.get(target.path) : undefined
+    if (lastTextMenu.current === 'start' && pane && target) setReading({ source: pane.speechSource(), path: target.path, started: Date.now() })
+    else setReading(null)
+  })
+  useEffect(() => installTextMenu(openInDictionary, {
+    offer: (inDocument) => (lastTextMenu.current = textMenuOffer(inDocument)),
+    run: textMenuRun,
+  }), [])
 
   // Reading a document stops when another one is opened in its place.
   const [readingTarget, setReadingTarget] = useState(target?.path)
@@ -378,11 +429,14 @@ export function App() {
         event.preventDefault()
         event.stopPropagation()
         setFocusMode(false)
+        setReadingMode(false)
         setSidebarTab('search')
         setSearchFocus((count) => count + 1)
       } else if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') {
         // Find in the box that last had the focus (FindBox.tsx); outside a document, the browser's own find does nothing useful.
-        const pane = active ? panes.current.get(active.path) : undefined
+        // The document reopened at launch counts too, before it is clicked (as for the status bar).
+        const path = active?.path ?? target?.path
+        const pane = path ? panes.current.get(path) : undefined
         if (pane) {
           event.preventDefault()
           event.stopPropagation()
@@ -405,9 +459,17 @@ export function App() {
         event.preventDefault()
         event.stopPropagation()
         readAloudHere()
+      } else if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'e') {
+        event.preventDefault()
+        event.stopPropagation()
+        toggleReading()
       } else if (event.key === 'F8') {
         event.preventDefault()
         toggleFocus()
+      } else if (event.key === 'Escape' && readingMode && !document.querySelector('[role="dialog"], [role="menu"]')
+        && !(event.target instanceof Element && event.target.closest('input, textarea, .find-box'))) {
+        // Escape in a box, a menu or a dialog closes that instead.
+        setBarShown((shown) => !shown)
       } else if (event.key === 'Escape' && focusMode) {
         setFocusMode(false)
       }
@@ -415,13 +477,14 @@ export function App() {
     // Capture phase so these win over CodeMirror's own bindings (Ctrl+/ toggles comments there).
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [toggleLive, toggleFocus, focusMode, lookUpCurrentWord, toggleDrawer, toggleLeft, active, readAloudHere])
+  }, [toggleLive, toggleFocus, toggleReading, readingMode, focusMode, lookUpCurrentWord, toggleDrawer, toggleLeft, active, target, readAloudHere])
 
   // The menu bar's commands do what their shortcuts do.
   useLayoutEffect(() => {
     rootCount.current = workspace.roots.length
     showFiles.current = () => {
       setFocusMode(false)
+      setReadingMode(false)
       setSidebarTab('files')
       if (!leftOpen) toggleLeft()
     }
@@ -430,6 +493,7 @@ export function App() {
       else if (command === 'toggleSidebar') toggleLeft()
       else if (command === 'search') {
         setFocusMode(false)
+        setReadingMode(false)
         if (!leftOpen) toggleLeft()
         setSidebarTab('search')
         setSearchFocus((count) => count + 1)
@@ -437,6 +501,7 @@ export function App() {
       else if (command === 'ai') toggleDrawer('ai')
       else if (command === 'toggleLive') toggleLive()
       else if (command === 'focus') toggleFocus()
+      else if (command === 'reading') toggleReading()
     }
   })
 
@@ -522,9 +587,11 @@ export function App() {
     const refFor = (name: keyof ChromeSlots) => (element: HTMLElement | null) => setChromeSlots((current) => (current[name] === element ? current : { ...current, [name]: element }))
     return { folder: refFor('folder'), actions: refFor('actions'), status: refFor('status') }
   }, [])
-  const shownDrawer = focusMode ? null : drawer
-  /** The sidebar and right panel toggles, in the title bar; none in focus mode. */
-  const paneToggles = focusMode ? null : {
+  /** Focus mode and reading mode show the document alone, without the sidebar or the right panel. */
+  const bare = focusMode || readingMode
+  const shownDrawer = bare ? null : drawer
+  /** The sidebar and right panel toggles, in the title bar; none in focus or reading mode. */
+  const paneToggles = bare ? null : {
     left: leftOpen,
     right: shownDrawer !== null,
     onLeft: toggleLeft,
@@ -594,15 +661,15 @@ export function App() {
   return (
     <ChromeSlotsProvider value={chromeSlots}>
     <div
-      className={`shell${focusMode ? ' shell-focus' : ''}`}
-      style={focusMode ? undefined : {
+      className={`shell${bare ? ' shell-focus' : ''}${readingMode ? ' shell-reading' : ''}`}
+      style={bare ? undefined : {
         '--left-pane': `${leftOpen ? leftWidth : RAIL_WIDTH}px`,
         '--right-pane': `${shownDrawer ? rightWidth : RAIL_WIDTH}px`,
         gridTemplateColumns: 'var(--left-pane) minmax(0, 1fr) var(--right-pane)',
       } as CSSProperties}
     >
-      <TitleBar folderSlot={slotRefs.folder} actionsSlot={slotRefs.actions} panes={paneToggles} />
-      {!focusMode && (
+      <TitleBar folderSlot={slotRefs.folder} actionsSlot={slotRefs.actions} panes={paneToggles} tucked={tucked} />
+      {!bare && (
         <WorkspaceTree
           roots={workspace.roots}
           onAddRoot={addRoot}
@@ -651,12 +718,18 @@ export function App() {
             path={target.path}
             live={live}
             focusMode={focusMode}
+            reading={readingMode}
             headerActions={(
               <>
-                <IconButton icon={ChartColumn} label="Statistics" title="Word counts, goal and daily progress; vocabulary and grammar per section over time" onClick={() => {
-                  const pane = panes.current.get(target.path)
-                  if (pane) setShowStats({ text: pane.getText(), layerNames: pane.layerNames() })
-                }} />
+                <IconButton icon={readingMode ? PenLine : Glasses} label={readingMode ? 'Edit' : 'Read'} aria-pressed={readingMode}
+                  title={readingMode ? 'Back to editing (Ctrl+E)' : 'Reading mode: the text as it reads, without markup or editing (Ctrl+E)'}
+                  onClick={toggleReading} />
+                {!readingMode && (
+                  <IconButton icon={ChartColumn} label="Statistics" title="Word counts, goal and daily progress; vocabulary and grammar per section over time" onClick={() => {
+                    const pane = panes.current.get(target.path)
+                    if (pane) setShowStats({ text: pane.getText(), layerNames: pane.layerNames() })
+                  }} />
+                )}
               </>
             )}
             onInfo={(next) => callbacks.onInfo(target.path, next)}
@@ -679,7 +752,7 @@ export function App() {
           </div>
         )}
       </main>
-      {!focusMode && (
+      {!bare && (
         <SidePanel
           open={shownDrawer}
           onSelect={showDrawer}

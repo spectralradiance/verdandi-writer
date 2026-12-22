@@ -10,6 +10,8 @@ export interface ChatState {
   /** Names the chat's file in the history; a new one for each new chat. */
   id: string
   createdAt: string
+  /** The model profile the chat uses; null until one is chosen. Saved with the chat. */
+  profileId: string | null
   turns: ChatTurn[]
   /** A message is being answered (including between an agent's steps). */
   busy: boolean
@@ -24,13 +26,15 @@ const MAX_STEPS = 30
 const SAVE_DELAY_MS = 1000
 /** The open chat's id, so it reopens after the window reloads or the app restarts. */
 const OPEN_CHAT_PREF = 'aiChat'
+/** The model last chosen for a chat, which a new chat starts with. */
+const CHAT_MODEL_PREF = 'aiChatModel'
 
 function newChatId(): string {
   return `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`
 }
 
 function emptyChat(): ChatState {
-  return { id: newChatId(), createdAt: new Date().toISOString(), turns: [], busy: false, saves: 0 }
+  return { id: newChatId(), createdAt: new Date().toISOString(), profileId: readPref(CHAT_MODEL_PREF), turns: [], busy: false, saves: 0 }
 }
 
 // The conversation lives outside React so it survives switching side-panel drawers, and
@@ -61,7 +65,7 @@ let restored = false
 function set(next: Partial<ChatState>) {
   state = { ...state, ...next }
   for (const listener of listeners) listener()
-  if (next.turns && state.turns.length) scheduleSave()
+  if ((next.turns || 'profileId' in next) && state.turns.length) scheduleSave()
 }
 
 /** Saves the open chat a moment after it changes; a reply still streaming is saved as far as it has got. */
@@ -73,10 +77,10 @@ function scheduleSave() {
 function saveNow() {
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = null
-  const { id, createdAt, turns } = state
+  const { id, createdAt, turns, profileId } = state
   if (!turns.length || !window.verdandi.chats) return
   writePref(OPEN_CHAT_PREF, id)
-  void window.verdandi.chats.save({ id, createdAt, turns, transcript }).then(
+  void window.verdandi.chats.save({ id, createdAt, profileId, turns, transcript }).then(
     () => { if (state.id === id) set({ saves: state.saves + 1 }) },
     () => {},
   )
@@ -228,7 +232,6 @@ async function step(request: AiRunRequest, started: number): Promise<StepResult>
 }
 
 interface SendOptions {
-  profileId?: string
   contextLabel?: string
   /** Let the model use tools (read files, search, suggest edits). */
   agent?: AgentHost | null
@@ -257,6 +260,8 @@ export const chatStore = {
 
   async send(message: string, variables: Record<string, string>, options: SendOptions) {
     if (state.busy) return
+    const profileId = state.profileId
+    if (!profileId) return
     const started = generation
     const task = options.agent ? 'agent' : 'chat'
     stopRequested = false
@@ -294,7 +299,9 @@ export const chatStore = {
         history,
         continuation: [],
         tools: toolbox ? AGENT_TOOLS : undefined,
-        profileId: options.profileId,
+        // The chat's own model only: no routing order and no fallback to another model.
+        profileId,
+        profileOnly: true,
       }, started)
       if (generation !== started) return
 
@@ -339,6 +346,12 @@ export const chatStore = {
     finish('error', `Stopped after ${MAX_STEPS} steps. Ask it to continue if it was not finished.`)
   },
 
+  /** Sets the model this chat talks to from now on; new chats start with it too. */
+  setProfile(profileId: string | null) {
+    writePref(CHAT_MODEL_PREF, profileId)
+    if (profileId !== state.profileId) set({ profileId })
+  },
+
   cancel() {
     stopRequested = true
     if (currentRun) void window.verdandi.ai.cancel(currentRun)
@@ -363,7 +376,8 @@ export const chatStore = {
     const reopened = reopen(chat)
     transcript = reopened.transcript
     writePref(OPEN_CHAT_PREF, chat.id)
-    set({ id: chat.id, createdAt: chat.createdAt, turns: reopened.turns, busy: false, saves: state.saves + 1 })
+    // A chat saved before chats kept their model has none: it is chosen again before the next message.
+    set({ id: chat.id, createdAt: chat.createdAt, profileId: chat.profileId ?? null, turns: reopened.turns, busy: false, saves: state.saves + 1 })
   },
 
   /** Deletes a saved chat; deleting the open one starts a new chat. */
