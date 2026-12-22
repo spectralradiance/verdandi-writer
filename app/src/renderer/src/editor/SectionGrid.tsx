@@ -8,6 +8,8 @@ import { type Layer, layerLabel } from '../../../shared/layers'
 import type { LayerNames } from '../../../shared/notes'
 import { besideLayer, type DocumentView, layerShown, matchesFilter, moveLayerTab, orderKinds, placeLayer } from '../../../shared/views'
 import { DropdownMenu, type MenuItem } from '../menu'
+import { ReadingContents } from '../ReadingContents'
+import { readOnFrom } from '../speaker'
 import type { FindQuery, FindResult } from './find'
 import { findMatches, type Match, type Place, queryPattern, replacementFor, replaceMatches, stepIndex } from './findAll'
 import { GalleryCell } from './GalleryCell'
@@ -970,13 +972,29 @@ export function SectionGrid({
     }
   }, [meta.rows, pageMode, view, showBar])
 
-  /** Scrolls a section's row up to just under the bar. */
+  /**
+   * Scrolls a section's row up to just under the bar, and keeps it there while the sections
+   * near it are drawn and take their real heights (until the reader scrolls).
+   */
   const scrollToSection = (key: string) => {
     const element = grid.current
     const row = element?.querySelector<HTMLElement>(`.section-main > .section-row[data-key="${CSS.escape(key)}"]`)
     if (!element || !row) return
-    const offset = row.getBoundingClientRect().top - element.getBoundingClientRect().top - (bar.current?.offsetHeight ?? 0)
-    element.scrollTo({ top: element.scrollTop + offset })
+    const place = () => {
+      const offset = row.getBoundingClientRect().top - element.getBoundingClientRect().top - (bar.current?.offsetHeight ?? 0)
+      if (Math.abs(offset) >= 1) element.scrollTo({ top: element.scrollTop + offset })
+    }
+    const until = performance.now() + 600
+    const released = new AbortController()
+    for (const type of ['wheel', 'pointerdown', 'keydown']) window.addEventListener(type, () => released.abort(), { signal: released.signal, passive: true })
+    const hold = () => {
+      if (released.signal.aborted || !row.isConnected) return
+      place()
+      if (performance.now() < until) requestAnimationFrame(hold)
+      else released.abort()
+    }
+    place()
+    requestAnimationFrame(hold)
   }
   const readingRow = meta.rows.find((rowMeta) => rowMeta.key === reading)
   // In reading mode the text before the first section goes by the document's name.
@@ -1079,6 +1097,18 @@ export function SectionGrid({
     const number = typeof field === 'number' ? field : typeof field === 'string' ? Number(field) : NaN
     return Number.isInteger(number) && number >= 1 && number <= 6 ? number : rowMeta.level
   }
+  /** Reading mode's table of contents: the sections in view (all of them when reading one on its page). */
+  const contents = readingMode ? meta.rows.flatMap((rowMeta, index) => (
+    (pageMode ? titledRows.includes(rowMeta) : visible[index]) && (rowMeta.title !== null || primary === 'output' || rowMeta.filled.split('\n').includes(primary))
+      ? [{ key: rowMeta.key, title: rowMeta.title ?? title, level: rowMeta.title === null ? 1 : levelOf(rowMeta) }] : []
+  )) : []
+  const goToSection = (key: string) => {
+    if (pageMode) changeView((current) => ({ ...current, page: key }))
+    else scrollToSection(key)
+    // Reading aloud goes along: it would scroll back to its own sentence otherwise.
+    const row = meta.rows.find((rowMeta) => rowMeta.key === key)
+    if (row) readOnFrom(row.id)
+  }
   const cellProps = (rowMeta: RowMeta, kind: CellKind): CellProps => ({
     path,
     imageFolder: layers ? path : undefined,
@@ -1112,6 +1142,8 @@ export function SectionGrid({
   ].filter(Boolean).join(' ')
 
   return (
+    <div className="section-frame">
+    {readingMode && contents.length > 1 && <ReadingContents entries={contents} current={pageMode ? view.page : reading} onGo={goToSection} />}
     <div className={classes} ref={grid}>
       <div ref={columns} className={`section-columns${open ? ' side-open' : ''}`}
         style={{ '--main-share': `${view.primaryWidth}fr`, '--side-share': `${sideShare}fr` } as CSSProperties}
@@ -1257,6 +1289,7 @@ export function SectionGrid({
         </aside>
       )}
       </div>
+    </div>
     </div>
   )
 }

@@ -28,11 +28,17 @@ export const kokoroStatusStore = {
 export const kokoro = kokoroEngine({
   createWorker: () => new KokoroWorker(),
   assets: new URL(KOKORO_ASSETS, document.baseURI).href,
+  // Kokoro's own rate. Resampled to the usual 48 kHz, about one clip length in ten makes Chromium
+  // report the clip's end after twice its length, and the next sentence waits for that.
+  createAudioContext: () => new AudioContext({ sampleRate: 24000 }),
   onStatus: (status) => {
     kokoroStatus = status
     for (const listener of statusListeners) listener()
   },
 })
+
+/** How many sentences Kokoro makes ahead of the one being said. */
+const AHEAD = 3
 
 /** Passes each sentence to Kokoro or to Web Speech, by its voice. */
 const engine: SpeechEngine<Voice> = {
@@ -45,8 +51,24 @@ const engine: SpeechEngine<Voice> = {
     webSpeechEngine()?.cancel()
   },
   prepare(utterance) {
-    if (isKokoro(utterance.voice)) kokoro.prepare?.(utterance as Utterance<KokoroVoice>)
+    if (!isKokoro(utterance.voice)) return
+    kokoro.prepare?.(utterance as Utterance<KokoroVoice>)
+    // And the ones after it: a long sentence can take longer to make than a short one before it lasts.
+    const { index } = speaker.getSnapshot()
+    for (let ahead = 2; ahead <= AHEAD; ahead += 1) {
+      const piece = speaker.segment(index + ahead)
+      if (piece) kokoro.prepare?.({ ...utterance, text: piece.text } as Utterance<KokoroVoice>)
+    }
   },
 }
 
 export const speaker = new Speaker<Piece, Voice>({ engine: () => engine })
+
+/** While the document is being read aloud, goes on from the start of a section's row instead. */
+export function readOnFrom(row: number): void {
+  if (!speaker.getSnapshot().playing) return
+  const inRow = (piece: Piece) => 'row' in piece && piece.row === row
+  const index = speaker.findIndex(inRow)
+  const found = speaker.segment(index)
+  if (found && inRow(found)) speaker.play(index)
+}
