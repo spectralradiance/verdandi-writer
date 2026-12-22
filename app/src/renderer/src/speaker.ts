@@ -7,6 +7,7 @@ import { type SpeechEngine, Speaker, type Utterance, webSpeechEngine } from '@no
 import { isKokoroVoice, KOKORO_ASSETS, kokoroEngine, type KokoroStatus, type KokoroVoice } from '@norn-apps/speech-kokoro'
 import KokoroWorker from '@norn-apps/speech-kokoro/worker?worker'
 
+import { pronounceable } from '../../shared/pronounce'
 import type { Piece } from './readingSources'
 
 /** A voice of either kind. */
@@ -40,9 +41,13 @@ export const kokoro = kokoroEngine({
 /** How many sentences Kokoro makes ahead of the one being said. */
 const AHEAD = 3
 
+/** The utterance with its Greek and the like spelled as a voice can say them. */
+const sayable = (utterance: Utterance<Voice>, text = utterance.text): Utterance<Voice> => ({ ...utterance, text: pronounceable(text) })
+
 /** Passes each sentence to Kokoro or to Web Speech, by its voice. */
 const engine: SpeechEngine<Voice> = {
-  speak(utterance, on) {
+  speak(piece, on) {
+    const utterance = sayable(piece)
     if (isKokoro(utterance.voice)) kokoro.speak(utterance as Utterance<KokoroVoice>, on)
     else webSpeechEngine()?.speak(utterance as Utterance<SpeechSynthesisVoice>, on)
   },
@@ -52,12 +57,12 @@ const engine: SpeechEngine<Voice> = {
   },
   prepare(utterance) {
     if (!isKokoro(utterance.voice)) return
-    kokoro.prepare?.(utterance as Utterance<KokoroVoice>)
+    kokoro.prepare?.(sayable(utterance) as Utterance<KokoroVoice>)
     // And the ones after it: a long sentence can take longer to make than a short one before it lasts.
     const { index } = speaker.getSnapshot()
     for (let ahead = 2; ahead <= AHEAD; ahead += 1) {
       const piece = speaker.segment(index + ahead)
-      if (piece) kokoro.prepare?.({ ...utterance, text: piece.text } as Utterance<KokoroVoice>)
+      if (piece) kokoro.prepare?.(sayable(utterance, piece.text) as Utterance<KokoroVoice>)
     }
   },
 }
