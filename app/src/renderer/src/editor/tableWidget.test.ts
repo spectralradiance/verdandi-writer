@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { parseTable, unwrappedColumns } from './tableWidget'
 
-const long = 'the speaker wakes into a ruined world, descends through hell to the bottomless abyss, and there meets the woman'
+const long = 'the keeper rows out to the lighthouse, climbs the stairs in the dark to the lamp room, and there finds the letter'
 
 describe('unwrappedColumns', () => {
   it('keeps short columns on one line and lets the long one wrap', () => {
@@ -9,7 +9,7 @@ describe('unwrappedColumns', () => {
       [
         '| Act | Sections | In one line |',
         '|---|---|---|',
-        `| 1.3 Catastrophe | The Fall · The Abyss · The Epiphany | ${long} |`,
+        `| 1.3 Night Watch | The Boat · The Stairs · The Letter | ${long} |`,
       ].join('\n'),
     )
     expect(unwrappedColumns(table)).toEqual([true, true, false])
