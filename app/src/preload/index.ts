@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils } from 'electron'
 
 import type { AiEvent, AiSettingsState } from '../shared/ai'
+import type { NotesEvent } from '../shared/notesAsk'
 import { type DailyWords, type DictionaryDownload, IPC, type OllamaPullProgress, type VerdandiApi, type SearchStatus, type MenuCommand, type SidecarStatus, type WorkspaceState } from '../shared/ipc'
 
 const api: VerdandiApi = {
@@ -96,6 +97,12 @@ const api: VerdandiApi = {
     undoConvert: (folder) => ipcRenderer.invoke(IPC.documentsUndoConvert, folder),
     changeLayers: (folder, change) => ipcRenderer.invoke(IPC.documentsChangeLayers, folder, change),
     setFields: (folder, id, change, expectedMtimeMs) => ipcRenderer.invoke(IPC.documentsSetFields, folder, id, change, expectedMtimeMs),
+    setLocked: (folder, layer, locked, expectedMtimeMs) => ipcRenderer.invoke(IPC.documentsSetLocked, folder, layer, locked, expectedMtimeMs),
+    setTrackUnits: (folder, on, expectedMtimeMs) => ipcRenderer.invoke(IPC.documentsSetTrackUnits, folder, on, expectedMtimeMs),
+    setOwnWords: (folder, on, expectedMtimeMs) => ipcRenderer.invoke(IPC.documentsSetOwnWords, folder, on, expectedMtimeMs),
+    readSessions: (folder) => ipcRenderer.invoke(IPC.documentsReadSessions, folder),
+    addSession: (folder, record) => ipcRenderer.invoke(IPC.documentsAddSession, folder, record),
+    removeSession: (folder, record) => ipcRenderer.invoke(IPC.documentsRemoveSession, folder, record.at, record.date, record.unit),
     readViews: (folder) => ipcRenderer.invoke(IPC.documentsReadViews, folder),
     saveViews: (folder, views) => ipcRenderer.invoke(IPC.documentsSaveViews, folder, views),
     addImages: (folder, files) => ipcRenderer.invoke(IPC.documentsAddImages, folder, files),
@@ -114,6 +121,7 @@ const api: VerdandiApi = {
     },
     lookup: (word) => ipcRenderer.invoke(IPC.dictionaryLookup, word),
     search: (text, limit) => ipcRenderer.invoke(IPC.dictionarySearch, text, limit),
+    ask: (question) => ipcRenderer.invoke(IPC.dictionaryAsk, question),
   },
   lexicon: {
     location: () => ipcRenderer.invoke(IPC.lexiconLocation),
@@ -200,6 +208,33 @@ const api: VerdandiApi = {
       ipcRenderer.on(IPC.searchProgress, handler)
       return () => {
         ipcRenderer.removeListener(IPC.searchProgress, handler)
+      }
+    },
+  },
+  notes: {
+    state: () => ipcRenderer.invoke(IPC.notesState),
+    addFolder: () => ipcRenderer.invoke(IPC.notesAddFolder),
+    removeFolder: (path) => ipcRenderer.invoke(IPC.notesRemoveFolder, path),
+    setFolderOn: (path, on) => ipcRenderer.invoke(IPC.notesSetFolderOn, path, on),
+    allowFile: (path, allowed) => ipcRenderer.invoke(IPC.notesAllowFile, path, allowed),
+    setModel: (name) => ipcRenderer.invoke(IPC.notesSetModel, name),
+    search: (query, mode) => ipcRenderer.invoke(IPC.notesSearch, query, mode),
+    around: (id) => ipcRenderer.invoke(IPC.notesAround, id),
+    summarize: (runId, query, mode, ids) => ipcRenderer.invoke(IPC.notesSummarize, runId, query, mode, ids),
+    cancel: () => ipcRenderer.invoke(IPC.notesCancel),
+    reveal: (path) => ipcRenderer.invoke(IPC.notesReveal, path),
+    onProgress: (listener) => {
+      const handler = (_event: IpcRendererEvent, progress: { done: number; total: number } | null): void => listener(progress)
+      ipcRenderer.on(IPC.notesProgress, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC.notesProgress, handler)
+      }
+    },
+    onEvent: (listener) => {
+      const handler = (_event: IpcRendererEvent, runId: string, event: NotesEvent): void => listener(runId, event)
+      ipcRenderer.on(IPC.notesEvent, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC.notesEvent, handler)
       }
     },
   },

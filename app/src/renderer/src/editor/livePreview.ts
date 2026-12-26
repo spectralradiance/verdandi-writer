@@ -4,16 +4,19 @@ import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate
 import type { SyntaxNode } from '@lezer/common'
 
 import { dirname, localFileUrl, resolvePath } from '../../../shared/paths'
+import { LIST_PREFIX, listEditing } from './lists'
 import { notesMarkersCollapse } from './notesBlocks'
+import { speechRange } from './speechMark'
 import { TableWidget } from './tableWidget'
 
 /**
  * Typora-style live rendering.
  *
  * Markdown syntax is hidden everywhere except in the element the cursor touches:
- * inline marks reveal when the cursor is inside that span, line markers (#, >,
- * list bullets) when the cursor is on that line, and fences/tables when it is
- * inside the block. The document text itself is never changed.
+ * inline marks reveal when the cursor is inside that span, line markers (#, >)
+ * when the cursor is on that line, and fences/tables when it is inside the block.
+ * List markers stay drawn while their line is edited (see lists.ts). The document
+ * text itself is never changed.
  */
 
 /** Absolute path of the open file, used to resolve relative image links. */
@@ -148,6 +151,7 @@ class CheckboxWidget extends WidgetType {
     box.setAttribute('aria-label', this.checked ? 'Mark task not done' : 'Mark task done')
     box.addEventListener('mousedown', (event) => {
       event.preventDefault()
+      if (view.state.readOnly) return
       const position = view.posAtDOM(box)
       const marker = view.state.doc.sliceString(position, position + 3)
       if (!/^\[[ xX]\]$/.test(marker)) return
@@ -236,13 +240,16 @@ const trackFocus = [focusedField, EditorView.focusChangeEffect.of((_state, focus
  * A table is shown as a widget unless the selection is inside it while the editor has
  * the focus (block widgets must span whole lines). An editor nobody has clicked into
  * keeps its cursor at the start, so a section that opens with a table would otherwise
- * show its source. Without focus tracking (as in tests), the selection alone decides.
+ * show its source. One being read aloud is drawn too, so the cell being said can be seen,
+ * until the cursor is moved. Without focus tracking (as in tests), the selection alone decides.
  */
 export function tableCollapses(state: EditorState, node: { from: number; to: number }): boolean {
   const first = state.doc.lineAt(node.from)
   const last = state.doc.lineAt(node.to)
   const focused = state.field(focusedField, false) ?? true
-  return first.from === node.from && last.to === node.to && !(focused && touches(state.selection.ranges, node.from, node.to))
+  const speech = state.field(speechRange, false)
+  const spoken = speech?.untouched && speech.from >= node.from && speech.to <= node.to
+  return first.from === node.from && last.to === node.to && !(focused && !spoken && touches(state.selection.ranges, node.from, node.to))
 }
 
 const LEAF_BLOCKS = new Set([
@@ -257,7 +264,9 @@ function buildTableDecorations(state: EditorState): DecorationSet {
     enter: (node) => {
       if (node.name === 'Table') {
         if (tableCollapses(state, node)) {
-          const widget = new TableWidget(state.doc.sliceString(node.from, node.to))
+          const speech = state.field(speechRange, false)
+          const speaking = speech && speech.from >= node.from && speech.to <= node.to ? speech.from - node.from : null
+          const widget = new TableWidget(state.doc.sliceString(node.from, node.to), speaking)
           decorations.push(Decoration.replace({ widget, block: true }).range(node.from, node.to))
         }
         return false
@@ -273,7 +282,8 @@ const tableField = StateField.define<DecorationSet>({
   update(value, transaction) {
     const reparsed = syntaxTree(transaction.startState) !== syntaxTree(transaction.state)
     const focus = transaction.effects.some((effect) => effect.is(setFocused))
-    return transaction.docChanged || transaction.selection || reparsed || focus ? buildTableDecorations(transaction.state) : value
+    const speech = transaction.startState.field(speechRange, false) !== transaction.state.field(speechRange, false)
+    return transaction.docChanged || transaction.selection || reparsed || focus || speech ? buildTableDecorations(transaction.state) : value
   },
   provide: (field) => EditorView.decorations.from(field),
 })
@@ -281,19 +291,20 @@ const tableField = StateField.define<DecorationSet>({
 /**
  * Builds the inline and line decorations. `active` holds the spans the cursor
  * reveals (empty when the editor is not focused); `ranges` limits work to what
- * is visible.
+ * is visible. The hidden starts of list lines are added to `atomic`, for the cursor to skip.
  */
-/** The start of a list item's line from its marker: the marker, its spaces and any task box. */
 /** Room for a list marker, in em: a bullet, a number (by its digits), and a task's checkbox. */
 const BULLET_ROOM = 1.3
 const TASK_ROOM = 1.5
 const markerRoom = (marker: string) => 0.9 + 0.6 * marker.replace(/\D/g, '').length
-const LIST_PREFIX = /^(?:[-*+]|\d+[.)])(?:\s+(?:\[[ xX]\]\s+)?|$)/
+/** A marker with nothing after it yet, still being typed. */
+const BARE_MARKER = /^(?:[-*+]|\d+[.)])$/
 
 export function buildLiveDecorations(
   state: EditorState,
   active: readonly Span[],
   ranges: readonly Span[] = [{ from: 0, to: state.doc.length }],
+  atomic: Range<Decoration>[] = [],
 ): DecorationSet {
   const decorations: Range<Decoration>[] = []
   const doc = state.doc
@@ -431,21 +442,25 @@ export function buildLiveDecorations(
     const first = doc.lineAt(item.from)
     const width = listWidth(item)
     if (width === null) return
-    const prefix = LIST_PREFIX.exec(doc.sliceString(item.from, first.to))
-    if (!prefix) return
+    const source = doc.sliceString(item.from, first.to)
+    const prefix = LIST_PREFIX.exec(source)
+    if (!prefix && !BARE_MARKER.test(source)) return
     const em = `${width.toFixed(2)}em`
-    const end = item.from + prefix[0].length
+    const end = prefix ? item.from + prefix[0].length : first.to
     decorations.push(Decoration.line({ attributes: { style: `padding-left: ${em}; text-indent: -${em}` } }).range(first.from))
     const marker = item.firstChild
-    const task = item.getChild('Task')?.getChild('TaskMarker') ?? null
-    if (touchesLines(state, active, first.from, first.to) || !marker) {
-      // Being edited: the source's own marker, in the box (plain text, so a single box).
+    if (prefix) atomic.push(hidden.range(first.from, end))
+    if (!marker || (!prefix && touchesLines(state, active, first.from, first.to))) {
+      // Not a list yet to whoever is typing it: the marker as typed, in the box.
       mark(first.from, end, 'cm-md-list-prefix', { style: `width: ${em}` })
-    } else if (task) {
-      // The box less the checkbox's room, then the checkbox (its own widget), then the text.
-      prefixed.add(marker.from)
-      replace(first.from, task.from, new ListPrefixWidget('', width - TASK_ROOM, 0))
-      hide(task.to, end)
+    } else if (prefix?.[3]) {
+      // The box less the checkbox's room, then the checkbox, then the text. (The parser
+      // sees no task until it has text, so the box is found in the line.)
+      const box = item.from + prefix[1].length + prefix[2].length
+      prefixed.add(marker.from).add(box)
+      replace(first.from, box, new ListPrefixWidget('', width - TASK_ROOM, 0))
+      replace(box, box + 3, new CheckboxWidget(prefix[3] !== ' '))
+      hide(box + 3, end)
     } else {
       prefixed.add(marker.from)
       const text = doc.sliceString(marker.from, marker.to)
@@ -460,7 +475,8 @@ export function buildLiveDecorations(
         if (line.number === first.number) continue
         decorations.push(Decoration.line({ attributes: { style: `padding-left: ${em}` } }).range(line.from))
         const leading = /^\s*/.exec(line.text)![0].length
-        if (leading && !touchesLines(state, active, line.from, line.to)) hide(line.from, line.from + leading)
+        hide(line.from, line.from + leading)
+        if (leading) atomic.push(hidden.range(line.from, line.from + leading))
       }
     }
   }
@@ -475,7 +491,7 @@ export function buildLiveDecorations(
       const marker = node.firstChild
       const text = marker ? doc.sliceString(marker.from, marker.to) : '-'
       width += /\d/.test(text) ? markerRoom(text) : BULLET_ROOM
-      if (node.getChild('Task')) width += TASK_ROOM
+      if (LIST_PREFIX.exec(doc.sliceString(node.from, doc.lineAt(node.from).to))?.[3]) width += TASK_ROOM
     }
     return width
   }
@@ -539,7 +555,7 @@ export function buildLiveDecorations(
             break
           case 'TaskMarker': {
             const checked = /x/i.test(doc.sliceString(ref.from, ref.to))
-            if (!touchesLines(state, active, ref.from, ref.to)) replace(ref.from, ref.to, new CheckboxWidget(checked))
+            if (!prefixed.has(ref.from) && !touchesLines(state, active, ref.from, ref.to)) replace(ref.from, ref.to, new CheckboxWidget(checked))
             if (checked && node.parent) mark(withSpace(ref.to, node.parent.to), node.parent.to, 'cm-md-task-done')
             break
           }
@@ -611,20 +627,30 @@ function activeSpans(view: EditorView): Span[] {
 
 const livePlugin = ViewPlugin.fromClass(
   class {
-    decorations: DecorationSet
+    decorations: DecorationSet = Decoration.none
+    atomic: DecorationSet = Decoration.none
 
     constructor(view: EditorView) {
-      this.decorations = buildLiveDecorations(view.state, activeSpans(view), view.visibleRanges)
+      this.build(view)
+    }
+
+    build(view: EditorView) {
+      const atomic: Range<Decoration>[] = []
+      this.decorations = buildLiveDecorations(view.state, activeSpans(view), view.visibleRanges, atomic)
+      this.atomic = Decoration.set(atomic, true)
     }
 
     update(update: ViewUpdate) {
       const reparsed = syntaxTree(update.startState) !== syntaxTree(update.state)
       if (update.docChanged || update.selectionSet || update.viewportChanged || update.focusChanged || reparsed) {
-        this.decorations = buildLiveDecorations(update.state, activeSpans(update.view), update.view.visibleRanges)
+        this.build(update.view)
       }
     }
   },
-  { decorations: (plugin) => plugin.decorations },
+  {
+    decorations: (plugin) => plugin.decorations,
+    provide: (plugin) => EditorView.atomicRanges.of((view) => view.plugin(plugin)?.atomic ?? Decoration.none),
+  },
 )
 
 /** Ctrl/Cmd+click follows a rendered link. */
@@ -641,5 +667,5 @@ const linkClicks = EditorView.domEventHandlers({
 })
 
 export const livePreview: Extension = [
-  trackFocus, livePlugin, tableField, linkClicks, notesMarkersCollapse.of(true), EditorView.editorAttributes.of({ class: 'cm-live' }),
+  trackFocus, speechRange, livePlugin, listEditing, tableField, linkClicks, notesMarkersCollapse.of(true), EditorView.editorAttributes.of({ class: 'cm-live' }),
 ]

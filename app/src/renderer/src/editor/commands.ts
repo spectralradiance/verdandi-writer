@@ -7,6 +7,7 @@ import { EditorSelection, type StateCommand } from '@codemirror/state'
  */
 export function toggleWrap(marker: string): StateCommand {
   return ({ state, dispatch }) => {
+    if (state.readOnly) return false
     const size = marker.length
     dispatch(state.update(state.changeByRange((range) => {
       const before = state.sliceDoc(range.from - size, range.from)

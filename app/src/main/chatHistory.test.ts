@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { chatTitle, type ChatTurn } from '../shared/chat'
+import { chatTitle, type ChatTurn, nameFromReply, shortTitle, titleCase } from '../shared/chat'
 import { ChatHistory } from './chatHistory'
 
 const turns = (message: string): ChatTurn[] => [
@@ -26,7 +26,7 @@ describe('ChatHistory', () => {
     await history.save({ id: 'aaaaaaaa-1', createdAt: '2026-11-29T10:00:00Z', turns: turns('First chat'), transcript: [{ role: 'user', content: 'First chat' }] })
     await new Promise((resolve) => setTimeout(resolve, 5))
     const summary = await history.save({ id: 'bbbbbbbb-2', createdAt: '2026-11-30T10:00:00Z', turns: turns('Second chat'), transcript: [] })
-    expect(summary).toMatchObject({ id: 'bbbbbbbb-2', title: 'Second chat', messages: 1, model: 'Ollama · qwen3:14b' })
+    expect(summary).toMatchObject({ id: 'bbbbbbbb-2', title: 'Second Chat', messages: 1, model: 'Ollama · qwen3:14b' })
     expect((await history.list()).map((chat) => chat.id)).toEqual(['bbbbbbbb-2', 'aaaaaaaa-1'])
     expect((await history.load('aaaaaaaa-1'))?.transcript).toEqual([{ role: 'user', content: 'First chat' }])
     await history.remove('aaaaaaaa-1')
@@ -40,6 +40,14 @@ describe('ChatHistory', () => {
     const list = await history.list()
     expect(list).toHaveLength(1)
     expect(list[0].title).toBe('Message 3')
+  })
+
+  it('keeps a chat’s name, and shortens titles listed before chats had names', async () => {
+    await history.save({ id: 'ffffffff-6', name: 'Flood Night', createdAt: '2026-11-30T10:00:00Z', turns: turns('How do I end it?'), transcript: [] })
+    expect((await history.list())[0].title).toBe('Flood Night')
+    expect((await history.load('ffffffff-6'))?.name).toBe('Flood Night')
+    await writeFile(path.join(directory, 'index.json'), JSON.stringify([{ id: 'gggggggg-7', title: 'can you check the ending of this for me, and…', updatedAt: '' }]))
+    expect((await history.list())[0].title).toBe('Check the Ending of This for Me')
   })
 
   it('does not keep a chat with no messages', async () => {
@@ -61,10 +69,23 @@ describe('ChatHistory', () => {
 })
 
 describe('chatTitle', () => {
-  it('uses the first message, cut at a word', () => {
-    expect(chatTitle(turns('summarize\n this   book'))).toBe('summarize this book')
+  it('goes by the first message, shortened and in title case, until it has a name', () => {
+    expect(chatTitle(turns('summarize\n this   book'))).toBe('Summarize This Book')
     expect(chatTitle(turns('How should the second chapter open, given that the first ends on the night of the flood at the mill?')))
-      .toBe('How should the second chapter open, given that the first…')
-    expect(chatTitle([])).toBe('New chat')
+      .toBe('How Should the Second Chapter Open')
+    expect(shortTitle('Hey, can you please tighten the opening of a.md')).toBe('Tighten the Opening of a.md')
+    expect(shortTitle('tell me which of the characters in this story feels the least finished to you')).toBe('Tell Me Which of the Characters')
+    expect(chatTitle(turns('anything'), 'Flood Night Opening')).toBe('Flood Night Opening')
+    expect(chatTitle([])).toBe('New Chat')
+  })
+
+  it('puts a title in title case, leaving names as they are', () => {
+    expect(titleCase('the end of the well-worn NASA road')).toBe('The End of the Well-Worn NASA Road')
+  })
+
+  it('reads a name from the model’s reply, and refuses what is not one', () => {
+    expect(nameFromReply('<think>Hmm.</think>\n**Title:** "opening the second chapter."')).toBe('Opening the Second Chapter')
+    expect(nameFromReply('')).toBeNull()
+    expect(nameFromReply('Sure! The second chapter should open on the river, because the first one ends on the flood.')).toBeNull()
   })
 })

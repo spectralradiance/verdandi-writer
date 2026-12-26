@@ -1,15 +1,19 @@
 import { ChangeSet } from '@codemirror/state'
 import type { EditorView, KeyBinding } from '@codemirror/view'
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Ellipsis, Layers as LayersIcon, PanelRightClose, PanelRightOpen, Rows3, X } from 'lucide-react'
+import { BookOpen, ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Ellipsis, Layers as LayersIcon, Lock, PanelRightClose, PanelRightOpen, PenLine, Rows3, X } from 'lucide-react'
 import { type CSSProperties, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { suggestEdits } from '../../../shared/diff'
-import { type Layer, layerLabel } from '../../../shared/layers'
+import { unmarkComment } from '../../../shared/comments'
+import { WHOLE_ID } from '../../../shared/layerFiles'
+import { changedLocked, type Layer, layerLabel } from '../../../shared/layers'
 import type { LayerNames } from '../../../shared/notes'
+import { draftLayer, levelField, type UnitChange, UNIT_STATUSES, unitKeys, unitState } from '../../../shared/units'
 import { besideLayer, type DocumentView, layerShown, matchesFilter, moveLayerTab, orderKinds, placeLayer } from '../../../shared/views'
 import { DropdownMenu, type MenuItem } from '../menu'
 import { ReadingContents } from '../ReadingContents'
 import { readOnFrom } from '../speaker'
+import { UnitChoices, UnitMark } from '../UnitMark'
 import type { FindQuery, FindResult } from './find'
 import { findMatches, type Match, type Place, queryPattern, replacementFor, replaceMatches, stepIndex } from './findAll'
 import { GalleryCell } from './GalleryCell'
@@ -78,6 +82,10 @@ export interface SectionGridProps {
   heading?: ReactNode
   /** A document folder's layers; null for a one-file document, whose only layer is its notes. */
   layers: readonly Layer[] | null
+  /** The layers that can't be edited (`output` is the text). */
+  locked?: readonly CellKind[]
+  /** A change was refused, since it would have edited these locked layers. */
+  onLocked?: (layers: readonly CellKind[]) => void
   /** Which layers show, and which sections. */
   view: DocumentView
   onViewChange: (change: (view: DocumentView) => DocumentView) => void
@@ -98,8 +106,32 @@ export interface SectionGridProps {
   onManageLayers?: () => void
   /** Opens a section's fields (a document folder's section, by its id) to edit them. */
   onEditFields?: (key: string, title: string) => void
+  /** Changes a unit's status or reading mark; given only when the document tracks its units. */
+  onUnit?: (key: string, change: UnitChange) => void
+  /** Writing sessions; given only when the document tracks its units. */
+  sessions?: {
+    /** The session menu's choices, for the unit being read. */
+    menu: (unit: { key: string; name: string } | null) => MenuItem[]
+    start: (key: string, name: string) => void
+    /** What stands over a session's page, and over the layers beside it. */
+    bar: ReactNode
+    sideHead: ReactNode
+    /** The writer's line about what comes next in a unit, by its name. */
+    next: (name: string) => ReactNode
+    /** The session's unit is gone from the document. */
+    onLost: () => void
+  }
+  /** Comments on the selection (Ctrl+Alt+M). */
+  onAddComment?: () => void
+  /** Words with a comment were clicked. */
+  onOpenComment?: (layer: CellKind, id: string) => void
+  /** More buttons for the document's bar, before its Layers button. */
+  tools?: ReactNode
+  /** A column on the right of everything: the comments. */
+  aside?: ReactNode
 }
 
+const NONE_LOCKED: readonly CellKind[] = []
 const NEW_SECTION_NAME = 'New section'
 const cellKey = (id: number, kind: CellKind) => `${id}:${kind}`
 /** Per-section settings are remembered by key, so they survive reopening the file. */
@@ -121,6 +153,20 @@ function placeholderFor(kind: CellKind): string | undefined {
   return `${kindLabel(kind)} for this section…`
 }
 
+/** The document's sections; with a layer that is a text of its own there is always a place before the first, which holds it. */
+function partitionWith(text: string, classify: LayerNames, alone: readonly CellKind[]) {
+  const sections = partition(text, classify)
+  if (alone.length === 0 || sections[0]?.title === null) return sections
+  return [{ title: null, named: false, heading: false, id: null, text: '' }, ...sections]
+}
+
+/** Whether the text before the first section has a row: not for a layer that is a text of its own, which is only kept there. */
+function preambleShows(sections: ReturnType<typeof partition>, rows: readonly Row[], alone: readonly CellKind[]): boolean {
+  if (!showsPreamble(sections)) return false
+  const first = rows[0]
+  return alone.length === 0 || sections.length === 1 || Object.keys(first.cells).some((kind) => !alone.includes(kind) && first.cells[kind].text.trim() !== '')
+}
+
 let nextRowId = 1
 
 function makeRow(
@@ -135,8 +181,8 @@ function makeRow(
 }
 
 export function SectionGrid({
-  ref, path, initialText, title, heading, layers, view, onViewChange, fields, live, focusMode, readOnly: fixedReadOnly = false, reading: readingMode = false,
-  onDocChanged, onSave, onBlur, onFocus, onSelectWord, onManageLayers, onEditFields,
+  ref, path, initialText, title, heading, layers, locked = NONE_LOCKED, onLocked, view, onViewChange, fields, live, focusMode, readOnly: fixedReadOnly = false, reading: readingMode = false,
+  onDocChanged, onSave, onBlur, onFocus, onSelectWord, onManageLayers, onEditFields, onUnit, sessions, onAddComment, onOpenComment, tools, aside,
 }: SectionGridProps) {
   // What can't be edited: an ordinary note, or any document in reading mode.
   const readOnly = fixedReadOnly || readingMode
@@ -148,13 +194,17 @@ export function SectionGrid({
       gallery: layers ? layers.filter((layer) => layer.kind === 'gallery').map((layer) => layer.name) : [],
       /** Layers whose blocks stay with a section split from its text (a one-file document's notes are anchored). */
       stay: layers ? layers.filter((layer) => !layer.anchored).map((layer) => layer.name) : [],
+      /** Layers not linked to the sections: each is one text, kept before the first section and shown whole. */
+      alone: (layers ?? []).filter((layer) => layer.whole).map((layer) => layer.name) as readonly CellKind[],
     }
   })
-  const { kinds, classify, gallery } = model
+  const { kinds, classify, gallery, alone } = model
+  const isAlone = useCallback((kind: CellKind) => alone.includes(kind), [alone])
   // Built once; the model and the rendered rows both start from it.
   const [initial] = useState(() => {
-    const sections = partition(initialText, classify)
-    return { rows: sections.map((section) => makeRow(section, kinds, classify)), preamble: showsPreamble(sections) }
+    const sections = partitionWith(initialText, classify, alone)
+    const made = sections.map((section) => makeRow(section, kinds, classify))
+    return { rows: made, preamble: preambleShows(sections, made, alone) }
   })
   const rows = useRef<Row[]>(initial.rows)
   const [meta, setMeta] = useState<{ rows: RowMeta[]; preamble: boolean }>(() => ({
@@ -174,6 +224,12 @@ export function SectionGrid({
 
   const primary = kinds.includes(view.primary) ? view.primary : 'output'
   const pageMode = view.page !== null
+  /** The main layer is a text of its own, so it is all there is to show (a section's page shows it beside that section's other layers). */
+  const aloneFirst = isAlone(primary) && !pageMode
+  /** A unit's draft on its own page, with the notes beside it (the view given already has the draft first). */
+  const readDraft = pageMode && view.readDraft === true && !readingMode
+  /** The step of a writing session, on its unit's page. */
+  const step = pageMode && !readingMode ? view.session ?? null : null
   const grid = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLDivElement>(null)
   /** The section (its row id) whose other layers are open in the right column; one at a time. */
@@ -186,18 +242,23 @@ export function SectionGrid({
     () => orderKinds(view.layerOrder, kinds).filter((kind) => kind === primary || !view.hiddenLayers.includes(kind)),
     [kinds, primary, view.hiddenLayers, view.layerOrder],
   )
-  const sideKinds = useMemo(() => shownKinds.filter((kind) => kind !== primary), [shownKinds, primary])
+  // Beside a text of its own there is no section for the linked layers to be of.
+  const sideKinds = useMemo(() => shownKinds.filter((kind) => kind !== primary && (!aloneFirst || isAlone(kind))), [shownKinds, primary, aloneFirst, isAlone])
   /** The layer showing beside the open section: the tab chosen last. */
   const beside = besideLayer(view, sideKinds)
   /** On a section's own page its other layers show one under another. */
-  const pageSide = pageMode ? sideKinds : []
+  const pageSide = step ? (view.side ?? []).filter((kind) => kinds.includes(kind) && kind !== primary) : readDraft ? sideKinds.filter((kind) => kind === 'notes') : pageMode ? sideKinds : []
+  // Each step of a session starts at the top of its page, not as far down as the last one was read.
+  useLayoutEffect(() => {
+    if (step) grid.current?.scrollTo({ top: 0 })
+  }, [step, view.page])
   /** The key of the section at the top of the scrolled rows, for the bar. */
   const [reading, setReading] = useState<string | null>(null)
 
 
-  const parent = useRef({ onDocChanged, onBlur, onFocus, onSelectWord, onViewChange })
+  const parent = useRef({ onDocChanged, onBlur, onFocus, onSelectWord, onViewChange, locked, onLocked, onAddComment, onOpenComment, onLost: sessions?.onLost })
   useLayoutEffect(() => {
-    parent.current = { onDocChanged, onBlur, onFocus, onSelectWord, onViewChange }
+    parent.current = { onDocChanged, onBlur, onFocus, onSelectWord, onViewChange, locked, onLocked, onAddComment, onOpenComment, onLost: sessions?.onLost }
   })
 
   useEffect(() => () => window.clearTimeout(resyncTimer.current), [])
@@ -207,13 +268,14 @@ export function SectionGrid({
 
   /** Whether a section shows in the view at all (it may still be collapsed). */
   const inView = useCallback((row: { key: string; title: string | null }, index: number) => {
+    if (aloneFirst) return index === 0
     if (index === 0 && row.title === null && !meta.preamble) return false
     if (view.page !== null) return row.key === view.page
     if (view.hidden.includes(row.key)) return false
     // Sections not saved yet have no fields to go by, and stay in view.
     if (!fields || !(row.key in fields)) return true
     return matchesFilter(fields[row.key], view.filter)
-  }, [meta.preamble, view.page, view.hidden, view.filter, fields])
+  }, [aloneFirst, meta.preamble, view.page, view.hidden, view.filter, fields])
 
   /**
    * Opens a section's other layers in the right column (null closes it), keeping
@@ -242,23 +304,40 @@ export function SectionGrid({
    * Runs `work` on a row's editor, first making the view show it if needed: the
    * layer, the side of that section, the section itself (or the hidden preamble row).
    */
-  const withCell = useCallback((id: number, kind: CellKind, work: (handle: MarkdownEditorHandle) => void) => {
+  const withCell = useCallback((from: number, kind: CellKind, work: (handle: MarkdownEditorHandle) => void) => {
+    // A layer that is a text of its own is the same one whichever section it was asked for from.
+    const id = isAlone(kind) ? rows.current[0]?.id ?? from : from
     const handle = handles.current.get(cellKey(id, kind))
     if (handle) {
       work(handle)
       return
     }
     pending.current.set(cellKey(id, kind), work)
+    if (isAlone(kind)) {
+      // It opens beside the section the column is on already, or the first one.
+      if (kind !== primary && view.page === null) showLayers(openIdRef.current ?? (aloneFirst ? id : rows.current.find((row) => row.title !== null)?.id ?? id))
+      parent.current.onViewChange((current) => {
+        const next = kind !== primary && current.page === null && current.beside !== kind ? { ...current, beside: kind } : current
+        return layerShown(next, kind) ? next : { ...next, hiddenLayers: next.hiddenLayers.filter((item) => item !== kind) }
+      })
+      return
+    }
+    // The sections aren't on screen while a text of its own is: the layer asked for comes first instead.
+    if (aloneFirst) {
+      parent.current.onViewChange((current) => placeLayer(current, kind, { at: 'primary' }))
+      // Once the sections are back, going near this one gives it its editor.
+      window.setTimeout(() => document.querySelector(`.section-row[data-row="${id}"]`)?.scrollIntoView({ block: 'nearest' }), 50)
+    }
     // A section far from the screen has no editor yet: bringing it near makes one.
     if (kind === primary) document.querySelector(`.section-row[data-row="${id}"]`)?.scrollIntoView({ block: 'nearest' })
     const index = rows.current.findIndex((candidate) => candidate.id === id)
     const row = rows.current[index]
     if (!row) return
     if (index === 0 && row.title === null) setMeta((current) => (current.preamble ? current : { ...current, preamble: true }))
-    if (kind !== primary && view.page === null) showLayers(id)
+    if (kind !== primary && view.page === null && !aloneFirst) showLayers(id)
     parent.current.onViewChange((current) => {
       let next = current
-      if (kind !== primary && current.page === null && current.beside !== kind) next = { ...next, beside: kind }
+      if (kind !== primary && !aloneFirst && current.page === null && current.beside !== kind) next = { ...next, beside: kind }
       // A layer left out of the view comes back to show what was asked for in it.
       if (!layerShown(next, kind)) next = { ...next, hiddenLayers: next.hiddenLayers.filter((item) => item !== kind) }
       if (next.collapsed.includes(row.key)) next = { ...next, collapsed: next.collapsed.filter((key) => key !== row.key) }
@@ -267,7 +346,7 @@ export function SectionGrid({
       if (fields && row.key in fields && !matchesFilter(fields[row.key], next.filter)) next = { ...next, filter: {} }
       return next
     })
-  }, [primary, fields, view.page, showLayers])
+  }, [primary, fields, view.page, showLayers, isAlone, aloneFirst])
 
   /**
    * Splits the text into sections again and lines the rows up with them. Rows whose
@@ -276,7 +355,7 @@ export function SectionGrid({
    */
   const resync = useCallback((text: string, undoable = false) => {
     window.clearTimeout(resyncTimer.current)
-    const sections = partition(text, classify)
+    const sections = partitionWith(text, classify, alone)
     const before = rows.current
     const run = changedRun(before.map((row) => row.text), sections.map((section) => section.text))
     const next: Row[] = sections.map((section, index) => {
@@ -303,22 +382,30 @@ export function SectionGrid({
     const changed = next.length !== before.length
       || next.some((row, index) => row.id !== before[index].id || row.key !== before[index].key || row.title !== before[index].title
         || row.named !== before[index].named || row.heading !== before[index].heading || filledKinds(row) !== filledKinds(before[index]) || headingLevel(row.text) !== headingLevel(before[index].text))
-    const preamble = showsPreamble(sections)
+    const preamble = preambleShows(sections, next, alone)
     setMeta((current) => (changed || current.preamble !== preamble ? { rows: next.map(metaOf), preamble } : current))
-  }, [kinds, classify])
+  }, [kinds, classify, alone])
 
   const scheduleResync = useCallback(() => {
     window.clearTimeout(resyncTimer.current)
     resyncTimer.current = window.setTimeout(() => resync(getText()), 0)
   }, [resync, getText])
 
-  /** Applies a section operation's result to the whole document. */
+  /** Whether turning the document into `next` would edit a locked layer; says so when it would. */
+  const refused = useCallback((next: string | null) => {
+    if (next === null) return false
+    const changed = changedLocked(getText(), next, classify ?? null, parent.current.locked)
+    if (changed.length > 0) parent.current.onLocked?.(changed)
+    return changed.length > 0
+  }, [getText, classify])
+
+  /** Applies a section operation's result to the whole document, unless it would edit a locked layer. */
   const applyText = useCallback((next: string | null, undoable = false) => {
-    if (next === null || next === getText()) return false
+    if (next === null || next === getText() || refused(next)) return false
     resync(next, undoable)
     parent.current.onDocChanged()
     return true
-  }, [getText, resync])
+  }, [getText, resync, refused])
 
   const onCellChanges = useCallback((id: number, kind: CellKind, changes: ChangeSet, text: string) => {
     if (applying.current) {
@@ -374,6 +461,7 @@ export function SectionGrid({
 
   /** Moves the cursor to the same layer of the next or previous section. */
   const moveBetweenRows = useCallback((id: number, kind: CellKind, direction: 1 | -1) => {
+    if (isAlone(kind)) return false
     const list = shownRows()
     const index = list.findIndex((row) => row.id === id)
     const target = list[index + direction]
@@ -382,7 +470,7 @@ export function SectionGrid({
     if (!handle) return false
     handle.focusAt(direction === 1 ? 0 : handle.getText().length)
     return true
-  }, [shownRows])
+  }, [shownRows, isAlone])
 
   /**
    * The document as it would be after starting a named section at the cursor: at the
@@ -395,7 +483,8 @@ export function SectionGrid({
     const index = rows.current.findIndex((row) => row.id === id)
     const row = rows.current[index]
     const handle = handles.current.get(cellKey(id, kind))
-    if (!row || !handle || model.gallery.includes(kind)) return null
+    // A whole document has no sections to split into.
+    if (!row || !handle || row.key === WHOLE_ID || model.gallery.includes(kind) || isAlone(kind)) return null
     const text = handle.getText()
     const cursor = handle.cursor()
     const selected = handle.getSelection()
@@ -423,7 +512,7 @@ export function SectionGrid({
       if (after < lines.length) rest = { line: shown[after], name: continuedName(row.title) }
     }
     return splitSection(getText(), index, shown[first], NEW_SECTION_NAME, rest, classify, model.stay)
-  }, [getText, classify, model])
+  }, [getText, classify, model, isAlone])
 
   /**
    * Shows the name box. Deferred, so a menu that is closing has given focus back
@@ -450,7 +539,8 @@ export function SectionGrid({
     }
     // Ctrl+Alt+N goes round the section's layers, opening them beside it.
     // Galleries are skipped: they have no text to put the cursor in.
-    const cycle = [primary, ...sideKinds].filter((candidate) => candidate === kind || !gallery.includes(candidate))
+    // In a session, only what its step shows.
+    const cycle = (step ? [primary, ...(view.side ?? [])] : [primary, ...sideKinds]).filter((candidate) => candidate === kind || !gallery.includes(candidate))
     const next = cycle[(cycle.indexOf(kind) + 1) % cycle.length] ?? primary
     return [
       { key: 'ArrowDown', run: (view) => atEdge(view, true) && moveBetweenRows(id, kind, 1) },
@@ -458,13 +548,22 @@ export function SectionGrid({
       {
         key: 'Mod-Alt-n',
         run: () => {
-          withCell(id, next, (handle) => handle.focusAt(0))
+          // From a text of its own, back to the section it is open beside.
+          const page = rows.current.find((row) => row.key === view.page)?.id
+          withCell(isAlone(kind) ? page ?? openIdRef.current ?? id : id, next, (handle) => handle.focusAt(0))
           return true
         },
       },
       { key: 'Mod-Alt-s', run: () => splitAtCursor(id, kind) },
+      {
+        key: 'Mod-Alt-m',
+        run: () => {
+          parent.current.onAddComment?.()
+          return true
+        },
+      },
     ]
-  }, [moveBetweenRows, withCell, splitAtCursor, primary, sideKinds, gallery])
+  }, [moveBetweenRows, withCell, splitAtCursor, primary, sideKinds, gallery, step, view.side, view.page, isAlone])
 
   /**
    * Find (Ctrl+F) looks through one layer in every section: the layer of the box that last had the focus,
@@ -485,6 +584,7 @@ export function SectionGrid({
 
   /** Each section's text in the layer (null for sections the view's filter or hidden list leaves out). */
   const findTexts = (kind: CellKind) => rows.current.map((row) => {
+    if (isAlone(kind)) return row.cells[kind]?.text ?? null
     if (view.hidden.includes(row.key)) return null
     if (fields && row.key in fields && !matchesFilter(fields[row.key], view.filter)) return null
     return row.cells[kind]?.text ?? null
@@ -587,7 +687,8 @@ export function SectionGrid({
 
   /** Shows `next` (the whole file) as suggestions in the editors whose text it changes. */
   const proposeFile = (next: string, label: string, additive: boolean): number => {
-    const sections = partition(next, classify)
+    if (refused(next)) return 0
+    const sections = partitionWith(next, classify, alone)
     const before = rows.current
     let { start, endBefore, endAfter } = changedRun(before.map((row) => row.text), sections.map((section) => section.text))
     if (start === endBefore && start === endAfter) return 0
@@ -607,7 +708,8 @@ export function SectionGrid({
       for (const kind of kinds) {
         const current = row.cells[kind].text
         const wanted = project(target, kind, classify).text
-        if (wanted === current) continue
+        // A text of its own takes no part of a section.
+        if (wanted === current || (isAlone(kind) && index > 0)) continue
         count += suggestEdits(current, wanted).length
         withCell(row.id, kind, (handle) => {
           if (!additive) {
@@ -639,7 +741,7 @@ export function SectionGrid({
    * whether its editor is showing (beside the open section, or under it on its page).
    */
   function cellOnScreen(id: number, kind: CellKind): boolean {
-    if (kind !== primary) return handles.current.has(cellKey(id, kind))
+    if (kind !== primary || isAlone(kind)) return handles.current.has(cellKey(id, kind))
     const box = grid.current?.getBoundingClientRect()
     const rect = grid.current?.querySelector<HTMLElement>(`.section-main > .section-row[data-row="${id}"]`)?.getBoundingClientRect()
     return box && rect ? rect.bottom > box.top && rect.top < box.bottom : false
@@ -660,14 +762,31 @@ export function SectionGrid({
         const at = shownLineNumbers(row.cells[kind]).indexOf(offset)
         if (at >= 0) return reveal(kind, at)
       }
+      if (isAlone(primary) && row.title !== null) {
+        // A section is not in a text of its own: its page if one is open, else its text.
+        if (pageMode) parent.current.onViewChange((current) => ({ ...current, page: row.key }))
+        else reveal('output', Math.max(0, shownLineNumbers(row.cells.output).filter((number) => number <= offset).length - 1))
+        return
+      }
       const before = shownLineNumbers(row.cells[primary]).filter((number) => number <= offset).length
       reveal(primary, Math.max(0, before - 1))
     },
     currentWord: () => activeHandle()?.currentWord() ?? null,
-    replaceWord: (replacement) => activeHandle()?.replaceWord(replacement) ?? false,
+    replaceWord: (replacement) => {
+      const handle = activeHandle()
+      const current = active.current
+      const kind = current && handles.current.get(cellKey(current.id, current.kind)) === handle ? current.kind : primary
+      if (locked.includes(kind)) {
+        onLocked?.([kind])
+        return false
+      }
+      return handle?.replaceWord(replacement) ?? false
+    },
     getSelection: () => activeHandle()?.getSelection() ?? '',
     replaceAll: (text) => {
+      if (refused(text)) return false
       applyText(text, true)
+      return true
     },
     cursorLine: () => {
       const current = active.current
@@ -696,7 +815,7 @@ export function SectionGrid({
             const at = fromSectionOffset(row.cells[kind], inside)
             if (at !== null) return withCell(row.id, kind, (handle) => handle.focusAt(at))
           }
-          return withCell(row.id, primary, (handle) => handle.focusAt(0))
+          return withCell(row.id, isAlone(primary) && !pageMode && row.title !== null ? 'output' : primary, (handle) => handle.focusAt(0))
         }
         start += row.text.length + 1
       }
@@ -719,6 +838,10 @@ export function SectionGrid({
     replaceStep: (query, replacement) => {
       if (!findQuery.current) return NO_FIND
       const { kind, matches } = findState()
+      if (locked.includes(kind)) {
+        onLocked?.([kind])
+        return findResultNow()
+      }
       const at = findAt.current
       const match = at ? matches.find((item) => item.row === at.row && item.from === at.from && item.to === at.to) : undefined
       // Nothing selected yet: the first press goes to the match, the next replaces it.
@@ -733,6 +856,10 @@ export function SectionGrid({
     replaceEvery: (query, replacement) => {
       if (!findQuery.current) return 0
       const { kind, matches } = findState()
+      if (locked.includes(kind)) {
+        onLocked?.([kind])
+        return 0
+      }
       const byRow = new Map<number, Match[]>()
       for (const match of matches) byRow.set(match.row, [...(byRow.get(match.row) ?? []), match])
       const edits = new Map<number, string>()
@@ -742,6 +869,27 @@ export function SectionGrid({
       highlightFind()
       return matches.length
     },
+    addComment: (id) => {
+      const current = active.current
+      const handle = current ? handles.current.get(cellKey(current.id, current.kind)) : undefined
+      if (!current || !handle || gallery.includes(current.kind)) return { error: 'Select the words to comment on first.' }
+      if (locked.includes(current.kind)) return { error: `${kindLabel(current.kind)} is locked. Unlock it in Layers to comment on it.` }
+      const added = handle.addComment?.(typeof id === 'string' ? id : id(current.kind))
+      return !added || 'error' in added ? added ?? { error: 'This text can’t have comments.' } : { ...added, layer: current.kind }
+    },
+    unmarkComment: (layer, id) => {
+      const edits = new Map<number, string>()
+      rows.current.forEach((row, index) => {
+        const text = row.cells[layer]?.text ?? ''
+        const next = unmarkComment(text, id)
+        if (next !== text) edits.set(index, next)
+      })
+      if (edits.size) replaceInRows(layer, edits)
+    },
+    showComment: (id, layer = primary) => {
+      const row = rows.current.find((item) => item.cells[layer]?.text.includes(`==[${id}]`))
+      if (row) withCell(row.id, layer, (handle) => handle.showComment?.(id))
+    },
     markSpeech: (range) => activeHandle()?.markSpeech(range),
     // Reading aloud: one layer of the sections in view (not collapsed ones), to the end. It
     // starts at the selection (or cursor) in the focused layer if that is on screen, so any
@@ -749,15 +897,34 @@ export function SectionGrid({
     speechRows: (from) => {
       const list = rows.current.filter((row, index) => inView(row, index) && (pageMode || !view.collapsed.includes(row.key)))
       const readable = (kind: CellKind) => kinds.includes(kind) && !gallery.includes(kind)
-      const text = (kind: CellKind) => list.map((row) => ({ id: row.id, text: row.cells[kind]?.text ?? '' }))
+      const text = (kind: CellKind) => (isAlone(kind) ? rows.current.slice(0, 1) : list).map((row) => ({ id: row.id, text: row.cells[kind]?.text ?? '' }))
       if (from && readable(from.kind)) return { kind: from.kind, rows: text(from.kind), start: { id: from.id, offset: from.offset } }
       const current = active.current
       const handle = current ? handles.current.get(cellKey(current.id, current.kind)) : undefined
-      if (current && handle && readable(current.kind) && list.some((row) => row.id === current.id) && cellOnScreen(current.id, current.kind)) {
-        return { kind: current.kind, rows: text(current.kind), start: { id: current.id, offset: handle.selectionStart() } }
+      if (current && handle && readable(current.kind) && (isAlone(current.kind) || list.some((row) => row.id === current.id)) && cellOnScreen(current.id, current.kind)) {
+        const offset = handle.selectionStart()
+        return { kind: current.kind, rows: text(current.kind), start: { id: current.id, offset, end: offset + handle.getSelection().length } }
       }
-      const first = list.find((row) => cellOnScreen(row.id, primary))
+      const first = isAlone(primary) ? rows.current[0] : list.find((row) => cellOnScreen(row.id, primary))
       return { kind: primary, rows: text(primary), start: first ? { id: first.id, offset: 0 } : null }
+    },
+    place: () => {
+      const current = active.current
+      // The cursor's layer, unless its editor is gone (another tab was chosen since): then the main one.
+      const kind = current && handles.current.has(cellKey(current.id, current.kind)) ? current.kind : primary
+      const row = (isAlone(kind) ? rows.current[0] : current && rowById(current.id)) ?? rows.current.find((item) => cellOnScreen(item.id, primary)) ?? rows.current[0]
+      if (!row) return null
+      return {
+        kind,
+        title: row.title,
+        ...(row.key === WHOLE_ID || isAlone(kind) ? { entire: true } : {}),
+        cells: kinds.map((item) => ({ kind: item, text: row.cells[item].text })).filter((cell) => cell.text.trim()),
+        whole: rows.current.filter((item) => item.cells[kind].text.trim()).map((item) => {
+          const text = item.cells[kind].text
+          // A heading in the text already names its section there.
+          return item.title === null || item.key === WHOLE_ID || (kind === 'output' && !item.named) ? text : `## ${item.title}\n\n${text}`
+        }).join('\n\n'),
+      }
     },
     markSpeechIn: (place, range) => {
       const previous = speaking.current
@@ -888,6 +1055,12 @@ export function SectionGrid({
       })
     }
     items.push('separator')
+    if (onUnit && !readDraft && draftLayer(layers ?? []) && units.includes(rowMeta.key)) {
+      items.push({ label: 'Read the draft', title: 'The draft on a page of its own, with your notes beside it', onClick: () => changeView((current) => ({ ...current, page: rowMeta.key, readDraft: true })) })
+    }
+    if (sessions && !step && units.includes(rowMeta.key)) {
+      items.push({ label: 'Start a writing session…', title: 'Read the draft, write without it, then compare the two', disabled: !(fields && rowMeta.key in fields), onClick: () => sessions.start(rowMeta.key, rowMeta.title ?? '') })
+    }
     if (!pageMode) {
       items.push(
         { label: 'Open on its own page', title: 'This section alone, with all its layers', onClick: () => changeView((current) => ({ ...current, page: rowMeta.key })) },
@@ -904,16 +1077,18 @@ export function SectionGrid({
         onClick: () => onEditFields(rowMeta.key, rowMeta.title ?? ''),
       })
     }
-    if (onManageLayers) items.push({ label: 'Layers…', title: 'Add, rename or delete this document’s layers', onClick: onManageLayers })
+    if (onManageLayers) items.push({ label: 'Layers…', title: 'Add, rename, delete or lock this document’s layers', onClick: onManageLayers })
     if (titled) {
       items.push('separator', {
         label: 'Delete section…',
         onClick: () => {
           const text = getText()
+          const next = deleteSection(text, index, classify)
+          if (refused(next)) return
           const what = model.names.length === 1 ? `its text and its ${model.names[0]}` : 'its text and all its layers'
           if (!window.confirm(`Delete “${rowMeta.title}”, ${what}? An earlier version is kept in History.`)) return
           void window.verdandi.history.snapshot(path, text, `Before deleting “${rowMeta.title}”`).catch(() => {})
-          applyText(deleteSection(text, index, classify))
+          applyText(next)
         },
       })
     }
@@ -926,13 +1101,24 @@ export function SectionGrid({
   // A page whose section is gone (deleted, or renamed in a one-file document) goes back to all the sections.
   const lostPage = pageMode && pageIndex < 0
   useEffect(() => {
-    if (lostPage) parent.current.onViewChange((current) => ({ ...current, page: null }))
-  }, [lostPage])
+    if (!lostPage) return
+    if (step) parent.current.onLost?.()
+    else parent.current.onViewChange((current) => ({ ...current, page: null }))
+  }, [lostPage, step])
   const titledRows = meta.rows.filter((rowMeta) => rowMeta.title !== null || meta.preamble)
-  const pagePosition = pageMode ? titledRows.findIndex((rowMeta) => rowMeta.key === view.page) : -1
+  /** A section's heading level: its `level` field (a document folder's), else its heading's in the text, else 2. */
+  const levelOf = (rowMeta: RowMeta) => levelField(fields?.[rowMeta.key]?.level) ?? rowMeta.level
+  /** The sections that are units: with no deeper section under them. */
+  const units = onUnit ? unitKeys(meta.rows.filter((rowMeta) => rowMeta.title !== null).map((rowMeta) => ({ key: rowMeta.key, level: levelOf(rowMeta) }))) : []
+  /** What the page's arrows go through: the units while drafts are read, else every section. */
+  const pageRows = readDraft ? titledRows.filter((rowMeta) => units.includes(rowMeta.key) || rowMeta.key === view.page) : titledRows
+  const pagePosition = pageMode ? pageRows.findIndex((rowMeta) => rowMeta.key === view.page) : -1
   const goToPage = (offset: number) => {
-    const target = titledRows[pagePosition + offset]
-    if (target) changeView((current) => ({ ...current, page: target.key }))
+    const target = pageRows[pagePosition + offset]
+    if (!target) return
+    changeView((current) => ({ ...current, page: target.key }))
+    // The next draft starts at its beginning, not as far down as the last one was read.
+    if (readDraft) grid.current?.scrollTo({ top: 0 })
   }
   const left = meta.rows.length - shownCount - (meta.rows[0]?.title === null && !meta.preamble ? 1 : 0)
   // Sections with a name line keep it at the top as they scroll, and it opens the list of
@@ -1003,7 +1189,12 @@ export function SectionGrid({
     visible[index] ? [{ label: rowMeta.title ?? 'Before the first section', checked: rowMeta.key === reading, onClick: () => scrollToSection(rowMeta.key) }] : []
   ))
   /** Makes `kind` the layer every section shows first; the one that was takes its place beside. */
-  const choosePrimary = (kind: CellKind) => changeView((current) => placeLayer(current, kind, { at: 'primary' }))
+  const choosePrimary = (kind: CellKind) => {
+    const other = isAlone(kind) !== isAlone(primary)
+    if (other) showLayers(null)
+    // A text of its own is not a section's, so choosing it leaves the section's page.
+    changeView((current) => placeLayer(other && isAlone(kind) ? { ...current, page: null } : current, kind, { at: 'primary' }))
+  }
   /** Shows `kind` for the open section, and remembers it for the next one opened. */
   const chooseTab =(kind: CellKind) => changeView((current) => (current.beside === kind ? current : { ...current, beside: kind }))
   /** Moves `kind`'s tab before (or `after`) `target`'s, over the document and beside a section alike. */
@@ -1026,7 +1217,7 @@ export function SectionGrid({
         event.dataTransfer.setData('text/plain', kindLabel(kind))
       },
       onDragOver: (event: ReactDragEvent<HTMLElement>) => {
-        if (dragged.current === null || dragged.current === kind) return
+        if (dragged.current === null || dragged.current === kind || !sameGroup(dragged.current, kind)) return
         event.preventDefault()
         event.dataTransfer.dropEffect = 'move'
         const after = side(event)
@@ -1035,7 +1226,7 @@ export function SectionGrid({
       onDragLeave: () => setDropAt((current) => (current?.kind === kind ? null : current)),
       onDrop: (event: ReactDragEvent<HTMLElement>) => {
         event.preventDefault()
-        if (dragged.current !== null && dragged.current !== kind) moveTab(dragged.current, kind, side(event))
+        if (dragged.current !== null && dragged.current !== kind && sameGroup(dragged.current, kind)) moveTab(dragged.current, kind, side(event))
         dragged.current = null
         setDropAt(null)
       },
@@ -1045,6 +1236,24 @@ export function SectionGrid({
       },
     }
   }
+  const lockedNote = (kind: CellKind) => (locked.includes(kind) ? ' · locked' : '')
+  /** The tabs in their order, with the locked layers' together after the rest, behind one lock. */
+  const groupTabs = (shown: readonly CellKind[], tab: (kind: CellKind) => ReactNode) => {
+    const held = shown.filter((kind) => locked.includes(kind))
+    return (
+      <>
+        {shown.filter((kind) => !locked.includes(kind)).map(tab)}
+        {held.length > 0 && (
+          <span className="section-tabs-locked" role="presentation">
+            <Lock className="section-tab-lock" size={11} aria-hidden="true" />
+            {held.map(tab)}
+          </span>
+        )}
+      </>
+    )
+  }
+  /** Tabs move within their group: an editable layer's can't go among the locked ones, nor the other way. */
+  const sameGroup = (kind: string, other: string) => locked.includes(kind) === locked.includes(other)
   const dropClass = (kind: CellKind) => (dropAt?.kind === kind ? (dropAt.after ? ' drop-after' : ' drop-before') : '')
   /**
    * Arrow keys, Home and End move between the panel's tabs, choosing each as they go
@@ -1059,7 +1268,7 @@ export function SectionGrid({
       const kind = tabs[at].dataset.kind
       if (next?.dataset.kind && kind) {
         event.preventDefault()
-        moveTab(kind, next.dataset.kind, event.key === 'ArrowRight')
+        if (sameGroup(kind, next.dataset.kind)) moveTab(kind, next.dataset.kind, event.key === 'ArrowRight')
       }
       return
     }
@@ -1074,7 +1283,7 @@ export function SectionGrid({
   /** The layers with something in them for a row, for its button and tabs. */
   const filledOf = (rowMeta: RowMeta) => {
     const filled = rowMeta.filled.split('\n')
-    return sideKinds.filter((kind) => filled.includes(kind))
+    return sideKinds.filter((kind) => !isAlone(kind) && filled.includes(kind))
   }
   // Reading mode shows the text alone: no layers column, no layers beside it.
   const open = openId !== null && !pageMode && !readingMode && meta.rows.some((rowMeta) => rowMeta.id === openId)
@@ -1090,13 +1299,35 @@ export function SectionGrid({
     if (target) showLayers(target.id)
   }
   const panelRow = meta.rows.find((rowMeta) => rowMeta.id === panelId) ?? null
-  const panelFilled = panelRow ? filledOf(panelRow) : []
-  /** A section's heading level: its `level` field (a document folder's), else its heading's in the text, else 2. */
-  const levelOf = (rowMeta: RowMeta) => {
-    const field = fields?.[rowMeta.key]?.level
-    const number = typeof field === 'number' ? field : typeof field === 'string' ? Number(field) : NaN
-    return Number.isInteger(number) && number >= 1 && number <= 6 ? number : rowMeta.level
+  const aloneFilled = alone.filter((kind) => meta.rows[0]?.filled.split('\n').includes(kind))
+  const panelFilled = panelRow ? [...filledOf(panelRow), ...aloneFilled] : []
+  /** The row a layer's editor belongs to: a text of its own has one, whichever section it is shown beside. */
+  const rowOf = (rowMeta: RowMeta, kind: CellKind) => (isAlone(kind) ? meta.rows[0] : rowMeta)
+  /** Opens the drafts to read: at the section being read if it is a unit with no mark yet, else the first unit without one. */
+  const startReading = () => {
+    const unread = (key: string) => unitState(fields?.[key]).reading === null
+    const target = reading !== null && units.includes(reading) && unread(reading) ? reading : units.find(unread) ?? units[0]
+    if (!target) return
+    changeView((current) => ({ ...current, page: target, readDraft: true }))
+    grid.current?.scrollTo({ top: 0 })
   }
+  /** The unit a session starts on: the one being read, else the first still to write, else the first. */
+  const sessionUnit = () => {
+    const saved = (key: string) => fields !== undefined && key in fields
+    const here = view.page ?? reading
+    const key = here !== null && units.includes(here) && saved(here) ? here : units.find((unit) => saved(unit) && unitState(fields?.[unit]).status === UNIT_STATUSES[0]) ?? units.find(saved)
+    const found = meta.rows.find((rowMeta) => rowMeta.key === key)
+    return found ? { key: found.key, name: found.title ?? '' } : null
+  }
+  /** What a unit's mark shows and changes; null for a section that isn't one, or in reading mode. */
+  const unitOf = (rowMeta: RowMeta) => (onUnit && !readingMode && units.includes(rowMeta.key) ? {
+    name: rowMeta.title ?? '',
+    fields: fields?.[rowMeta.key],
+    onChange: fields && rowMeta.key in fields ? (change: UnitChange) => onUnit(rowMeta.key, change) : null,
+  } : null)
+  /** A whole document that tracks its status is one unit. It has no name line, so its mark is by the document's name. */
+  const whole = meta.rows[0]?.key === WHOLE_ID
+  const articleUnit = whole ? unitOf(meta.rows[0]) : null
   /** Reading mode's table of contents: the sections in view (all of them when reading one on its page). */
   const contents = readingMode ? meta.rows.flatMap((rowMeta, index) => (
     (pageMode ? titledRows.includes(rowMeta) : visible[index]) && (rowMeta.title !== null || primary === 'output' || rowMeta.filled.split('\n').includes(primary))
@@ -1109,16 +1340,21 @@ export function SectionGrid({
     const row = meta.rows.find((rowMeta) => rowMeta.key === key)
     if (row) readOnFrom(row.id)
   }
-  const cellProps = (rowMeta: RowMeta, kind: CellKind): CellProps => ({
+  const cellProps = (section: RowMeta, kind: CellKind): CellProps => propsOf(rowOf(section, kind), kind)
+  const propsOf = (rowMeta: RowMeta, kind: CellKind): CellProps => ({
+    whole: rowMeta.key === WHOLE_ID || isAlone(kind),
+    onOpenComment: (id: string) => parent.current.onOpenComment?.(kind, id),
     path,
     imageFolder: layers ? path : undefined,
     gallery,
-    sectionName: rowMeta.title ?? 'the text before the first section',
-    preface: rowMeta.title === null,
+    sectionName: isAlone(kind) ? 'the document' : rowMeta.title ?? 'the text before the first section',
+    preface: rowMeta.title === null && !isAlone(kind),
     live,
     focusMode,
     readOnly: fixedReadOnly,
     reading: readingMode,
+    // A draft being read is only read, locked or not.
+    locked: locked.includes(kind) || (readDraft && kind === primary) || (step !== null && kind === draftLayer(layers ?? [])),
     register,
     keys: keysFor(rowMeta.id, kind),
     onChanges: (changes: ChangeSet, text: string) => onCellChanges(rowMeta.id, kind, changes, text),
@@ -1136,7 +1372,7 @@ export function SectionGrid({
 
   const classes = [
     'section-grid', live ? 'section-grid-live' : '', readingMode ? 'section-grid-reading' : '', `primary-${primary === 'output' ? 'output' : 'layer'}`, pageMode && !readingMode && sideKinds.length ? '' : 'secondary-off',
-    pageMode ? 'page-mode' : '',
+    step ? `read-draft session-${step}` : readDraft ? 'read-draft' : pageMode ? 'page-mode' : '',
     // A list layer first reads as one outline of the whole document.
     layers?.find((layer) => layer.name === primary)?.kind === 'list' ? 'primary-list' : '',
   ].filter(Boolean).join(' ')
@@ -1154,32 +1390,49 @@ export function SectionGrid({
       <div className="section-bar" ref={bar}>
         {/* As the right column has its section's name over its tabs, this one has the document's. */}
         <div className="section-side-head section-main-head">
-          <div className="section-side-name section-main-name">{heading ?? title}</div>
+          <div className={`section-side-name section-main-name${articleUnit ? ' section-article-name' : ''}`}>
+            {heading ?? title}
+            {articleUnit && <UnitMark {...articleUnit} />}
+          </div>
           {!pageMode && !readingMode && sideKinds.length > 0 && (
             <button type="button" className="icon-button section-head-button" onClick={toggleSide} aria-pressed={open}
               aria-label={open ? 'Close the layers column' : 'Open the layers column'}
-              title={open ? 'Close the layers column' : 'Open the layers of the section you are reading, in a column on the right (Ctrl+Alt+N from a section)'}>
+              title={open ? 'Close the layers column' : whole || aloneFirst ? 'Open another layer beside this one' : 'Open the layers of the section you are reading, in a column on the right (Ctrl+Alt+N from a section)'}>
               {open ? <PanelRightClose size={15} aria-hidden="true" /> : <PanelRightOpen size={15} aria-hidden="true" />}
             </button>
           )}
+          {onUnit && !pageMode && !readingMode && units.length > 0 && draftLayer(layers ?? []) && (
+            <button type="button" className="icon-button section-head-button" onClick={startReading} aria-label={whole ? 'Read the draft' : 'Read the drafts'}
+              title={whole ? 'The draft on a page of its own, with your notes beside it' : 'Read the drafts, one unit at a time, with your notes beside them'}>
+              <BookOpen size={15} aria-hidden="true" />
+            </button>
+          )}
+          {sessions && !step && !readingMode && units.length > 0 && (
+            <DropdownMenu items={() => sessions.menu(sessionUnit())} trigger={(
+              <button type="button" className="icon-button section-head-button" aria-label="Writing sessions" title="Writing sessions: start one, log one done on paper, or see the record">
+                <PenLine size={15} aria-hidden="true" />
+              </button>
+            )} />
+          )}
+          {tools}
           {onManageLayers && !readOnly && (
             <button type="button" className="icon-button section-head-button" onClick={onManageLayers}
-              aria-label="Manage layers" title="Layers: add, rename, delete, or hide them in this view">
+              aria-label="Manage layers" title="Layers: add, rename, delete or lock them, or hide them in this view">
               <LayersIcon size={15} aria-hidden="true" />
             </button>
           )}
         </div>
-        {!readingMode && <div className="section-side-tabs section-main-tabs" role="tablist" aria-label="Focus layer: the one each section shows first" onKeyDown={tabKeys}>
-          {shownKinds.map((kind) => (
-            <button key={kind} type="button" role="tab" className={`section-tab${dropClass(kind)}`} {...tabDrag(kind)}
+        {!readingMode && !readDraft && !step && <div className="section-side-tabs section-main-tabs" role="tablist" aria-label="Focus layer: the one each section shows first" onKeyDown={tabKeys}>
+          {groupTabs(shownKinds, (kind) => (
+            <button key={kind} type="button" role="tab" aria-label={locked.includes(kind) ? `${kindLabel(kind)}, locked` : undefined} className={`section-tab${dropClass(kind)}`} {...tabDrag(kind)}
               aria-selected={kind === primary} tabIndex={kind === primary ? 0 : -1}
-              title={`Each section’s ${kindLabel(kind).toLowerCase()} first · drag to reorder`}
+              title={`${whole ? `Show the ${kindLabel(kind).toLowerCase()}` : isAlone(kind) ? `Show the ${kindLabel(kind).toLowerCase()}, a text of its own` : `Each section’s ${kindLabel(kind).toLowerCase()} first`}${lockedNote(kind)} · drag to reorder`}
               onClick={() => choosePrimary(kind)}>
               {kindLabel(kind)}
             </button>
           ))}
         </div>}
-        {showBar && (
+        {showBar && meta.rows[0]?.key !== WHOLE_ID && (
           <div className="section-bar-reading">
             {jumpItems.length > 0 ? (
               <DropdownMenu items={jumpItems} trigger={(
@@ -1194,37 +1447,43 @@ export function SectionGrid({
           </div>
         )}
       </div>
-      {pageMode && pageIndex >= 0 ? (
+      {step && pageIndex >= 0 ? sessions?.bar : pageMode && pageIndex >= 0 ? (
         <nav className="section-page-nav" aria-label="Section page">
-          <button type="button" className="link-button" onClick={() => changeView((current) => ({ ...current, page: null }))}
-            title="Back to all the sections">
-            <Rows3 size={14} aria-hidden="true" /> All sections
+          <button type="button" className="link-button" onClick={() => changeView((current) => ({ ...current, page: null, readDraft: false }))}
+            title={whole ? 'Back to the document' : 'Back to all the sections'}>
+            <Rows3 size={14} aria-hidden="true" /> {whole ? 'Back to the document' : 'All sections'}
           </button>
-          <span className="section-page-count">{pagePosition + 1} of {titledRows.length}</span>
-          <button type="button" className="icon-button" disabled={pagePosition <= 0} onClick={() => goToPage(-1)} aria-label="Previous section" title="Previous section">
+          <span className="section-page-count">{whole ? (readDraft ? 'Reading the draft' : '') : readDraft ? `Reading the draft · unit ${pagePosition + 1} of ${pageRows.length}` : `${pagePosition + 1} of ${titledRows.length}`}</span>
+          {!whole && <><button type="button" className="icon-button" disabled={pagePosition <= 0} onClick={() => goToPage(-1)} aria-label={readDraft ? 'Previous unit' : 'Previous section'} title={readDraft ? 'Previous unit' : 'Previous section'}>
             <ChevronLeft size={15} aria-hidden="true" />
           </button>
-          <button type="button" className="icon-button" disabled={pagePosition >= titledRows.length - 1} onClick={() => goToPage(1)} aria-label="Next section" title="Next section">
+          <button type="button" className="icon-button" disabled={pagePosition >= pageRows.length - 1} onClick={() => goToPage(1)} aria-label={readDraft ? 'Next unit' : 'Next section'} title={readDraft ? 'Next unit' : 'Next section'}>
             <ChevronRight size={15} aria-hidden="true" />
-          </button>
+          </button></>}
         </nav>
       ) : (
         title && <h1 className="section-doc-title">{title}</h1>
       )}
+      {pageMode && !readingMode && pageIndex >= 0 && sessions?.next(meta.rows[pageIndex].title ?? '')}
       {meta.rows.map((rowMeta, index) => {
         if (!visible[index]) return null
         const key = rowMeta.key
-        const collapsed = !pageMode && view.collapsed.includes(key)
+        const collapsed = !pageMode && !aloneFirst && view.collapsed.includes(key)
+        const unit = unitOf(rowMeta)
         return (
           <SectionRow
             key={rowMeta.id}
             id={rowMeta.id}
             sectionKey={key}
+            whole={key === WHOLE_ID || aloneFirst}
+            cellId={(kind) => rowOf(rowMeta, kind).id}
             title={rowMeta.title}
             named={rowMeta.named}
             heading={rowMeta.heading}
             primary={primary}
             side={readingMode ? [] : pageSide}
+            mark={unit && <UnitMark {...unit} />}
+            sideHead={step && step !== 'read' ? sessions?.sideHead : unit && readDraft && <UnitChoices {...unit} />}
             layers={pageMode || readingMode || sideKinds.length === 0 ? null : {
               open: openId === rowMeta.id,
               filled: filledOf(rowMeta),
@@ -1241,12 +1500,12 @@ export function SectionGrid({
               if (name !== null) applyText(renameSection(getText(), index, name, classify), true)
               withCell(rowMeta.id, primary, (handle) => handle.focus())
             }}
-            initialText={(kind) => rowById(rowMeta.id)?.cells[kind]?.text ?? ''}
+            initialText={(kind) => rowById(rowOf(rowMeta, kind).id)?.cells[kind]?.text ?? ''}
             cell={(kind) => cellProps(rowMeta, kind)}
           />
         )
       })}
-      {!pageMode && left > 0 && (
+      {!pageMode && !aloneFirst && left > 0 && (
         <p className="section-grid-left-out">
           {left === 1 ? 'One section is' : `${left} sections are`} not in this view.{' '}
           <button type="button" className="link-button" onClick={() => changeView((current) => ({ ...current, hidden: [], filter: {} }))}>Show all</button>
@@ -1263,18 +1522,18 @@ export function SectionGrid({
           {panelRow && beside !== null && (
             <div className="section-side-inner">
               <div className="section-side-head">
-                <span className="section-side-name" title={panelRow.title ?? undefined}>{panelRow.title ?? 'Before the first section'}</span>
+                <span className="section-side-name" title={isAlone(beside) ? 'Not linked to the sections: it stays as you go from one to another' : panelRow.title ?? undefined}>{isAlone(beside) ? title : panelRow.title ?? 'Before the first section'}</span>
                 <button type="button" className="icon-button section-side-close" onClick={() => showLayers(null)} aria-label="Close the other layers" title="Close">
                   <X size={14} aria-hidden="true" />
                 </button>
               </div>
               <div className="section-side-tabs" role="tablist" aria-label={`Layers of ${panelRow.title ?? 'the text before the first section'}`} onKeyDown={tabKeys}>
-                {sideKinds.map((kind) => {
+                {groupTabs(sideKinds, (kind) => {
                   const filled = panelFilled.includes(kind)
                   return (
-                    <button key={kind} type="button" role="tab" className={`section-tab${filled ? '' : ' empty'}${dropClass(kind)}`} {...tabDrag(kind)}
+                    <button key={kind} type="button" role="tab" aria-label={locked.includes(kind) ? `${kindLabel(kind)}, locked` : undefined} className={`section-tab${filled ? '' : ' empty'}${dropClass(kind)}`} {...tabDrag(kind)}
                       aria-selected={kind === beside} tabIndex={kind === beside ? 0 : -1}
-                      title={filled ? `This section’s ${kindLabel(kind).toLowerCase()}` : `Nothing in the ${kindLabel(kind).toLowerCase()} for this section yet`}
+                      title={`${isAlone(kind) ? `The ${kindLabel(kind).toLowerCase()}, a text of its own` : filled ? `This section’s ${kindLabel(kind).toLowerCase()}` : `Nothing in the ${kindLabel(kind).toLowerCase()} for this section yet`}${lockedNote(kind)}`}
                       onClick={() => chooseTab(kind)}>
                       {kindLabel(kind)}
                     </button>
@@ -1282,7 +1541,7 @@ export function SectionGrid({
                 })}
               </div>
               <div className="section-side-body">
-                <SideCell key={`${panelRow.id}:${beside}`} id={panelRow.id} kind={beside} initialText={() => rowById(panelRow.id)?.cells[beside]?.text ?? ''} cell={(kind) => cellProps(panelRow, kind)} />
+                <SideCell key={cellKey(rowOf(panelRow, beside).id, beside)} id={rowOf(panelRow, beside).id} kind={beside} initialText={() => rowById(rowOf(panelRow, beside).id)?.cells[beside]?.text ?? ''} cell={(kind) => cellProps(panelRow, kind)} />
               </div>
             </div>
           )}
@@ -1290,11 +1549,15 @@ export function SectionGrid({
       )}
       </div>
     </div>
+    {aside}
     </div>
   )
 }
 
 interface CellProps {
+  /** The document is one text, not sections. */
+  whole: boolean
+  onOpenComment: (id: string) => void
   path: string
   /** A document folder's path, where its images are; unset for a one-file document. */
   imageFolder?: string
@@ -1310,6 +1573,8 @@ interface CellProps {
   readOnly: boolean
   /** Reading mode, switched on and off in place. */
   reading: boolean
+  /** The layer is locked, switched on and off in place. */
+  locked: boolean
   register: (key: string, handle: MarkdownEditorHandle | null) => void
   keys: KeyBinding[]
   onChanges: (changes: ChangeSet, text: string) => void
@@ -1332,11 +1597,12 @@ function Cell({ id, kind, initialText, props }: { id: number; kind: CellKind; in
       path={props.path}
       imageFolder={props.imageFolder}
       initialText={initial}
-      placeholder={props.reading || props.preface ? undefined : placeholderFor(kind)}
+      placeholder={props.reading || props.locked || props.preface ? undefined : props.whole ? `${kindLabel(kind)}…` : placeholderFor(kind)}
       live={props.live}
       focusMode={props.focusMode}
       readOnly={props.readOnly}
       reading={props.reading}
+      locked={props.locked}
       extraKeys={props.keys}
       onChanges={onText ? (changes, text) => {
         props.onChanges(changes, text)
@@ -1347,11 +1613,12 @@ function Cell({ id, kind, initialText, props }: { id: number; kind: CellKind; in
       onBlur={props.onBlur}
       onFocus={props.onFocus}
       onSelectWord={props.onSelectWord}
+      onOpenComment={props.onOpenComment}
     />
   )
   if (props.gallery.includes(kind) && props.imageFolder) {
     return (
-      <GalleryCell folder={props.imageFolder} readOnly={props.readOnly || props.reading} initialText={initial} register={attach} editor={editor}
+      <GalleryCell folder={props.imageFolder} readOnly={props.readOnly || props.reading || props.locked} initialText={initial} register={attach} editor={editor}
         label={`${kindLabel(kind)} of ${props.sectionName}`} />
     )
   }
@@ -1406,17 +1673,25 @@ interface RowLayers {
 }
 
 function SectionRow({
-  id, sectionKey, title, named, heading, primary, side, layers, collapsed, onCollapse, renaming, menu, onRename, initialText, cell, level, jump,
+  id, cellId, sectionKey, whole, title, named, heading, primary, side, mark, sideHead, layers, collapsed, onCollapse, renaming, menu, onRename, initialText, cell, level, jump,
 }: {
   id: number
+  /** The row a layer's editor belongs to: this one, unless the layer is a text of its own. */
+  cellId: (kind: CellKind) => number
   /** The section's key in the view, for finding its row. */
   sectionKey: string
+  /** The document (or the layer shown) is one text: no name of its own, and no section buttons. */
+  whole: boolean
   title: string | null
   named: boolean
   heading: boolean
   primary: CellKind
   /** On a section's own page, its other layers, one under another; else none. */
   side: readonly CellKind[]
+  /** A unit's mark, by its name. */
+  mark: ReactNode
+  /** Over the layers beside a draft being read. */
+  sideHead: ReactNode
   /** The layers button; null on a section's own page, or with no other layers. */
   layers: RowLayers | null
   /** Only the name shows. */
@@ -1507,7 +1782,7 @@ function SectionRow({
   )
 
   // A heading in the text already names the section there; otherwise the name gets a line of its own.
-  const nameLine = renaming || collapsed || primary !== 'output' || named
+  const nameLine = !whole && (renaming || collapsed || primary !== 'output' || named)
   const Heading = `h${Math.min(6, Math.max(1, Math.round(level)))}` as 'h1'
   const style = { '--layer-count': Math.max(1, side.length) } as CSSProperties
   const sideShown = side.length > 0 && !collapsed
@@ -1519,7 +1794,7 @@ function SectionRow({
         </div>
       )}
       <div className="cell-body">
-        <Cell key={kind} id={id} kind={kind} initialText={() => initialText(kind)} props={cell(kind)} />
+        <Cell key={kind} id={cellId(kind)} kind={kind} initialText={() => initialText(kind)} props={cell(kind)} />
       </div>
     </div>
   )
@@ -1528,7 +1803,7 @@ function SectionRow({
     <div
       ref={row}
       className={[
-        'section-row', sideShown ? '' : 'secondary-hidden', layers?.open ? 'layers-open' : '', title === null ? 'section-preamble' : '',
+        'section-row', sideShown ? '' : 'secondary-hidden', layers?.open ? 'layers-open' : '', title === null ? 'section-preamble' : '', whole ? 'section-whole' : '',
         nameLine ? 'has-name-line' : '', collapsed ? 'collapsed' : '',
       ].filter(Boolean).join(' ')}
       onMouseDown={collapsed ? undefined : openEmpty}
@@ -1554,6 +1829,7 @@ function SectionRow({
               ) : sectionName}
             </Heading>
           )}
+          {mark}
           <span className="section-buttons">
             {collapseButton}
             {layersButton}
@@ -1563,10 +1839,10 @@ function SectionRow({
       )}
       {!collapsed && (
         <div className="section-cell section-primary">
-          {!nameLine && <div className="section-menu-float section-buttons">{collapseButton}{layersButton}{menuButton}</div>}
+          {!nameLine && !whole && <div className="section-menu-float section-buttons">{collapseButton}{layersButton}{menuButton}</div>}
           <div className="cell-body" ref={primaryBody}>
             {awake
-              ? <Cell key={primary} id={id} kind={primary} initialText={() => initialText(primary)} props={cell(primary)} />
+              ? <Cell key={primary} id={cellId(primary)} kind={primary} initialText={() => initialText(primary)} props={cell(primary)} />
               : <div className="cell-asleep">{initialText(primary)}</div>}
           </div>
         </div>
@@ -1575,6 +1851,7 @@ function SectionRow({
         <div className="section-cell section-secondary">
           <div className="cell-stack">
             <div className="cell-sticky">
+              {sideHead}
               {/* On a section's own page each layer has its caption. */}
               {side.map((kind) => frame(kind, true))}
             </div>

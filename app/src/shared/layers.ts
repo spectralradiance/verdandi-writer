@@ -85,6 +85,8 @@ export interface Layer {
   kind: LayerKind
   /** The layer's blocks sit after the paragraph they belong to, rather than at the end of the section. */
   anchored: boolean
+  /** Not linked to the sections: one text of its own, with its own headings (`structure: whole` on the layer). */
+  whole?: boolean
 }
 
 export const NOTES_LAYER: Layer = { name: 'notes', kind: 'prose', anchored: true }
@@ -94,7 +96,12 @@ export type LayerChange =
   | { add: Layer }
   | { rename: string; to: string }
   | { remove: string }
-  | { change: string; kind?: LayerKind; anchored?: boolean }
+  /** `whole` unlinks the layer from the sections, or links it again; its file is not changed. */
+  | { change: string; kind?: LayerKind; anchored?: boolean; whole?: boolean }
+  /** Whether the layers share sections, or each is a text of its own; no file but the main one's frontmatter changes. */
+  | { structure: 'whole' | 'sections' }
+  /** Makes the document one article with a status of its own (`structure: whole`, `track-units: true`), and locks a layer if asked. */
+  | { article: { lock: string | null } }
 
 /** Frontmatter keys Verdandi keeps for itself, which are not a section's fields. */
 const OWN_FIELDS = new Set(['id', 'title', 'heading'])
@@ -222,6 +229,21 @@ export function removeLayerBlocks(text: string, layers: readonly string[], name:
 export function layerHasContent(text: string, layers: readonly string[], name: string): boolean {
   const lines = text.split('\n')
   return classifyLayerLines(lines, layers).some((line, index) => line.role === 'layer' && line.layer === name && lines[index].trim() !== '')
+}
+
+/**
+ * The locked layers whose contents differ between two working texts (`output` is the text itself).
+ * Sections may be moved, renamed, added, or removed when they hold nothing locked: what each
+ * section has in a locked layer must still be there, whole.
+ */
+export function changedLocked(before: string, after: string, layers: readonly string[] | null, locked: readonly string[]): string[] {
+  if (locked.length === 0 || before === after) return []
+  const from = splitSections(before, layers)
+  const to = splitSections(after, layers)
+  const held = (sections: typeof from, layer: string) => JSON.stringify(
+    sections.map((section) => (layer === 'output' ? section.output : section.layers[layer] ?? '').trim()).filter(Boolean).sort(),
+  )
+  return locked.filter((layer) => held(from, layer) !== held(to, layer))
 }
 
 /** Obsidian's own callout types and their aliases, which are formatting rather than layers. */

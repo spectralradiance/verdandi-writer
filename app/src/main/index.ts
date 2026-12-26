@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { dirname, extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import { parseWordQuestion } from '../shared/wordQuestion'
 import { type AiConfig, type AiMessage, type AiRunRequest, type AiSettingsState, DEFAULT_OLLAMA_URL, normalizeAiConfig, SECRET_NAMES, type SecretName } from '../shared/ai'
 import type { SavedChat } from '../shared/chat'
 import {
@@ -12,6 +13,7 @@ import {
   TITLE_BAR_HEIGHT, type WorkspaceState, type WriteRequest,
 } from '../shared/ipc'
 import { type FieldChange, type LayerChange, layerNamesOf } from '../shared/layers'
+import type { NotesMode, NotesState } from '../shared/notesAsk'
 import { pathFromLocalFileUrl } from '../shared/paths'
 import { MARGIN_INCHES, normalizePreferences, type SpellingPreferences } from '../shared/preferences'
 import { AiBridge } from './aiBridge'
@@ -20,14 +22,16 @@ import { HuggingFaceClient } from './huggingFace'
 import { OllamaClient } from './ollama'
 import { Dictionary } from './dictionary'
 import { exportMarkdown, plainLinks, writeExport } from './exporter'
-import { BackupStore, PathGuard, writeTextDocument } from './fileService'
+import { BackupStore, documentNote, PathGuard, writeTextDocument } from './fileService'
 import {
   addAttachments, changeLayers, convertFileToFolder, createLayerDocument, isFolderDocument, readDocument, readViews, renameLayerDocument, restoreFolderDocument,
-  saveViews, setSectionFields, trashFolderDocument, type TrashedFolder, undoConversion, writeLayerDocument,
+  addSession, readSessions, removeSession, saveViews, setLayerLocked, setOwnWords, setSectionFields, setTrackUnits, trashFolderDocument, type TrashedFolder, undoConversion, writeLayerDocument,
 } from './layerDocument'
 import { LexiconStore } from './lexicon'
 import { DEFAULT_PROMPTS, PromptStore, renderTemplate } from './prompts'
 import { SearchIndex } from './searchIndex'
+import { NotesIndex } from './notesIndex'
+import { NotesModel } from './notesModel'
 import { SnapshotStore } from './snapshots'
 import { WritingStats } from './stats'
 import { SecretStore } from './secrets'
@@ -35,6 +39,7 @@ import { SettingsStore } from './settings'
 import { SidecarManager } from './sidecar'
 import { resolveSidecarPaths } from './sidecarUtil'
 import { buildWiktionary } from './wiktionaryBuilder'
+import { answerWordQuestion } from './wordAnswers'
 import { LEGACY_PROFILE_NAME, migrateLegacyProfile } from './profileMigration'
 import { StyleHistory } from './styleHistory'
 import { WorkspaceWatcher } from './watcher'
@@ -117,6 +122,36 @@ function index(): SearchIndex {
 function syncIndex(): Promise<void> {
   return index().sync(settings.get().workspaceRoots, (status) => mainWindow?.webContents.send(IPC.searchProgress, status))
 }
+
+let notesIndex: NotesIndex | null = null
+const notesModel = new NotesModel(ollamaUrl)
+
+function notes(): NotesIndex {
+  notesIndex ??= new NotesIndex(join(app.getPath('userData'), 'notes.db'))
+  return notesIndex
+}
+
+/** Every folder is kept indexed, on or off, so turning one on again is instant; removing it drops its text. */
+function syncNotes(): Promise<void> {
+  const { folders, allowed } = settings.get().notes
+  return notes().sync(folders.map((folder) => folder.path), allowed, () => mainWindow?.webContents.send(IPC.notesProgress, notes().progress))
+}
+
+async function notesState(): Promise<NotesState> {
+  const { folders, allowed, model } = settings.get().notes
+  const { models, problem } = await notesModel.models()
+  const { files, skipped } = notes().counts()
+  const chosen = models?.includes(model) ? model : models?.[0] ?? null
+  return { folders, allowed, files, skipped, indexing: notes().progress, models, model: chosen, problem }
+}
+
+async function changeNotes(patch: Partial<ReturnType<typeof settings.get>['notes']>, sync: boolean): Promise<NotesState> {
+  settings.update({ notes: { ...settings.get().notes, ...patch } })
+  if (sync) await syncNotes()
+  return notesState()
+}
+
+const notesMode = (mode: unknown): NotesMode => (mode === 'exact' ? 'exact' : 'words')
 
 function rootsChanged(): void {
   watcher.setRoots(settings.get().workspaceRoots)
@@ -544,7 +579,8 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC.foldersRead, async (_event, folder: unknown) => {
     const target = guard.resolve(folder)
-    return { ...await readFolder(target), document: await isFolderDocument(target) }
+    const note = await documentNote(target)
+    return { ...await readFolder(target), document: note !== null, article: note?.article ?? null }
   })
   ipcMain.handle(IPC.foldersCreate, (_event, parent: unknown, name: unknown) =>
     createFolder(guard.resolve(parent), text(name)))
@@ -564,6 +600,10 @@ function registerIpc(): void {
   ipcMain.handle(IPC.dictionaryLookup, (_event, word: unknown) => requireDictionary().lookup(text(word)))
   ipcMain.handle(IPC.dictionarySearch, (_event, query: unknown, limit: unknown) =>
     requireDictionary().search(text(query), typeof limit === 'number' ? limit : 20))
+  ipcMain.handle(IPC.dictionaryAsk, (_event, asked: unknown) => {
+    const question = parseWordQuestion(text(asked))
+    return question && answerWordQuestion(requireDictionary(), question)
+  })
 
   ipcMain.handle(IPC.lexiconLocation, () => lexicon().location)
   ipcMain.handle(IPC.lexiconList, () => lexicon().list())
@@ -614,6 +654,45 @@ function registerIpc(): void {
   ipcMain.handle(IPC.searchRelated, (_event, passage: unknown, exclude: unknown) =>
     index().related(text(passage), Array.isArray(exclude) ? exclude.filter((item): item is string => typeof item === 'string') : []))
 
+  ipcMain.handle(IPC.notesState, () => notesState())
+  ipcMain.handle(IPC.notesAddFolder, async (event) => {
+    const options: OpenDialogOptions = { title: 'Add a folder of notes', properties: ['openDirectory'] }
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options)
+    if (result.canceled || !result.filePaths[0]) return null
+    const chosen = result.filePaths[0]
+    const { folders } = settings.get().notes
+    if (folders.some((folder) => samePath(folder.path, chosen, process.platform))) return notesState()
+    return changeNotes({ folders: [...folders, { path: chosen, on: true }] }, true)
+  })
+  ipcMain.handle(IPC.notesRemoveFolder, (_event, folder: unknown) =>
+    changeNotes({ folders: settings.get().notes.folders.filter((item) => item.path !== text(folder)) }, true))
+  ipcMain.handle(IPC.notesSetFolderOn, (_event, folder: unknown, on: unknown) =>
+    changeNotes({ folders: settings.get().notes.folders.map((item) => (item.path === text(folder) ? { ...item, on: on === true } : item)) }, false))
+  ipcMain.handle(IPC.notesAllowFile, (_event, file: unknown, allowed: unknown) => {
+    const others = settings.get().notes.allowed.filter((item) => item !== text(file))
+    return changeNotes({ allowed: allowed === true ? [...others, text(file)] : others }, true)
+  })
+  ipcMain.handle(IPC.notesSetModel, (_event, name: unknown) => changeNotes({ model: text(name) }, false))
+  ipcMain.handle(IPC.notesSearch, async (_event, query: unknown, mode: unknown) => {
+    await syncNotes()
+    return notes().search(text(query), notesMode(mode), settings.get().notes.folders.filter((folder) => folder.on).map((folder) => folder.path))
+  })
+  ipcMain.handle(IPC.notesAround, (_event, id: unknown) => notes().around(Number(id)))
+  ipcMain.handle(IPC.notesSummarize, async (_event, runId: unknown, query: unknown, mode: unknown, ids: unknown) => {
+    const { model, problem } = await notesState()
+    if (!model) throw new Error(problem ?? 'No local model is available.')
+    const passages = notes().passages(Array.isArray(ids) ? ids.filter((id): id is number => typeof id === 'number') : [])
+    if (!passages.length) throw new Error('There are no passages to summarize.')
+    const run = text(runId)
+    void notesModel.summarize(model, text(query), notesMode(mode) === 'exact', passages, (item) => mainWindow?.webContents.send(IPC.notesEvent, run, item))
+  })
+  ipcMain.handle(IPC.notesCancel, () => notesModel.cancel())
+  ipcMain.handle(IPC.notesReveal, (_event, file: unknown) => {
+    const inside = new PathGuard(() => settings.get().notes.folders.map((folder) => folder.path))
+    shell.showItemInFolder(inside.resolve(file))
+  })
+
   ipcMain.handle(IPC.aiSettings, () => aiSettingsState())
   ipcMain.handle(IPC.aiSaveConfig, (_event, config: AiConfig) => {
     settings.update({ ai: normalizeAiConfig(config) })
@@ -659,7 +738,8 @@ function registerIpc(): void {
       throw new TypeError('Not a chat.')
     }
     const profileId = typeof value.profileId === 'string' ? value.profileId : null
-    return chats.save({ id: value.id, createdAt: value.createdAt, profileId, turns: value.turns, transcript: value.transcript })
+    const name = typeof value.name === 'string' ? value.name.slice(0, 100) : null
+    return chats.save({ id: value.id, name, createdAt: value.createdAt, profileId, turns: value.turns, transcript: value.transcript })
   })
   ipcMain.handle(IPC.chatsRemove, (_event, id: unknown) => chats.remove(text(id)))
   ipcMain.handle(IPC.ollamaStatus, () => ollama.status())
@@ -721,6 +801,24 @@ function registerIpc(): void {
     }
     const remove = value.remove.filter((key): key is string => typeof key === 'string')
     return setSectionFields(guard.resolve(folder), id, { set: value.set, remove }, typeof expected === 'number' ? expected : null, backups)
+  })
+  ipcMain.handle(IPC.documentsSetLocked, (_event, folder: unknown, layer: unknown, locked: unknown, expected: unknown) => {
+    if (typeof layer !== 'string' || !layer || typeof locked !== 'boolean') throw new TypeError('layer must be a name and locked a boolean')
+    return setLayerLocked(guard.resolve(folder), layer, locked, typeof expected === 'number' ? expected : null, backups)
+  })
+  ipcMain.handle(IPC.documentsSetTrackUnits, (_event, folder: unknown, on: unknown, expected: unknown) => {
+    if (typeof on !== 'boolean') throw new TypeError('on must be a boolean')
+    return setTrackUnits(guard.resolve(folder), on, typeof expected === 'number' ? expected : null, backups)
+  })
+  ipcMain.handle(IPC.documentsSetOwnWords, (_event, folder: unknown, on: unknown, expected: unknown) => {
+    if (typeof on !== 'boolean') throw new TypeError('on must be a boolean')
+    return setOwnWords(guard.resolve(folder), on, typeof expected === 'number' ? expected : null, backups)
+  })
+  ipcMain.handle(IPC.documentsReadSessions, (_event, folder: unknown) => readSessions(guard.resolve(folder)))
+  ipcMain.handle(IPC.documentsAddSession, (_event, folder: unknown, record: unknown) => addSession(guard.resolve(folder), record))
+  ipcMain.handle(IPC.documentsRemoveSession, (_event, folder: unknown, at: unknown, date: unknown, unit: unknown) => {
+    if (typeof at !== 'number' || typeof date !== 'string' || typeof unit !== 'string') throw new TypeError('a session is named by its place, day and unit')
+    return removeSession(guard.resolve(folder), at, date, unit)
   })
   ipcMain.handle(IPC.documentsReadViews, (_event, folder: unknown) => readViews(guard.resolve(folder)))
   ipcMain.handle(IPC.documentsSaveViews, (_event, folder: unknown, views: unknown) => saveViews(guard.resolve(folder), views))
@@ -816,6 +914,8 @@ app.on('will-quit', (event) => {
   watcher.close()
   dictionary?.close()
   searchIndex?.close()
+  notesModel.cancel()
+  notesIndex?.close()
   void sidecar.stop().finally(() => app.quit())
 })
 

@@ -1076,14 +1076,19 @@ button[aria-pressed='true'] {
   font-size: 12px;
 }
 
-.lexical-saved {
-  display: inline-block;
-  margin: 0 0 6px;
-  padding: 1px 8px;
-  color: var(--accent);
+.lexical-save {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 2px 0 6px;
+  padding: 1px 9px;
   font-size: 11px;
-  border: 1px solid var(--accent);
   border-radius: 10px;
+}
+
+.lexical-save[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
 }
 
 .lexical-entry h3 {
@@ -1176,6 +1181,38 @@ button[aria-pressed='true'] {
 
 .chip button:hover {
   color: var(--accent);
+}
+
+/* The answer to a question typed in the Words panel's search box. */
+.word-answer-question {
+  margin: 0 0 6px;
+  font-family: var(--font-serif);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.word-answer-summary {
+  margin: 0 0 10px;
+}
+
+.word-answer-ai {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.word-answer-term {
+  font-family: var(--font-serif);
+  font-size: 14px;
+}
+
+.word-answer-term em {
+  color: var(--muted);
+}
+
+.word-answer-more {
+  margin-top: 8px;
 }
 
 /* Settings › Spelling: chosen languages and dictionary words, each with a remove button. */
@@ -1327,34 +1364,63 @@ button[aria-pressed='true'] {
   text-transform: uppercase;
 }
 
-/* Saved words, on a page of their own */
-.lexicon-page {
-  width: min(1200px, 100%);
-  height: calc(100vh - 48px);
-}
-
-.lexicon-page h2 .lexical-hint {
-  margin-left: 6px;
-  font-size: 13px;
-  font-weight: 400;
-}
-
-.lexicon-page-body {
-  display: grid;
-  flex: 1;
-  grid-template-columns: minmax(260px, 2fr) 3fr;
-  min-height: 0;
-}
-
-.lexicon-page-list {
+/* The Lexicon tab: saved words */
+.lexicon-panel {
+  container-type: inline-size;
   display: flex;
+  flex: 1;
   flex-direction: column;
   min-height: 0;
-  padding: 12px 14px 0;
-  border-right: 1px solid var(--border);
 }
 
-.lexicon-page-scroll {
+/* The list, or the word chosen in it; both, side by side, once the panel is dragged wide. */
+.lexicon-panel-body {
+  display: grid;
+  flex: 1;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+
+.lexicon-panel-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 8px 14px 0;
+}
+
+.lexicon-panel-body[data-entry='true'] .lexicon-panel-list,
+.lexicon-panel-body[data-entry='false'] .lexicon-panel-entry {
+  display: none;
+}
+
+.lexicon-panel-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+@container (min-width: 560px) {
+  .lexicon-panel-body {
+    grid-template-columns: minmax(220px, 2fr) 3fr;
+  }
+
+  .lexicon-panel-body[data-entry] .lexicon-panel-list {
+    display: flex;
+    border-right: 1px solid var(--border);
+  }
+
+  .lexicon-panel-body[data-entry] .lexicon-panel-entry {
+    display: block;
+  }
+
+  .lexicon-panel-back {
+    display: none;
+  }
+}
+
+.lexicon-panel-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -1374,11 +1440,11 @@ button[aria-pressed='true'] {
   color: var(--muted);
 }
 
-.lexicon-page-list .lexicon-list button[aria-current='true'] {
+.lexicon-panel-list .lexicon-list button[aria-current='true'] {
   background: var(--selection);
 }
 
-.lexicon-page-search {
+.lexicon-panel-search {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1389,11 +1455,11 @@ button[aria-pressed='true'] {
   border-radius: 4px;
 }
 
-.lexicon-page-search:focus-within {
+.lexicon-panel-search:focus-within {
   border-color: var(--accent);
 }
 
-.lexicon-page-search input {
+.lexicon-panel-search input {
   flex: 1;
   min-width: 0;
   font: inherit;
@@ -1403,25 +1469,27 @@ button[aria-pressed='true'] {
   outline: none;
 }
 
-.lexicon-page-tools {
+.lexicon-panel-tools {
   display: flex;
+  flex-wrap: wrap;
+  white-space: nowrap;
   align-items: center;
   gap: 8px;
   margin-top: 8px;
 }
 
-.lexicon-page-tools .lexical-hint {
+.lexicon-panel-tools .lexical-hint {
   margin: 0;
 }
 
-.lexicon-page-tools .find-text-button {
+.lexicon-panel-tools .find-text-button {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   margin-left: auto;
 }
 
-.lexicon-page-tags {
+.lexicon-panel-tags {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
@@ -1430,11 +1498,11 @@ button[aria-pressed='true'] {
   overflow-y: auto;
 }
 
-.lexicon-page-tags .term-chip {
+.lexicon-panel-tags .term-chip {
   font-size: 12px;
 }
 
-.lexicon-page-tools select {
+.lexicon-panel-tools select {
   padding: 3px 6px;
   font: inherit;
   font-size: 12px;
@@ -1462,18 +1530,19 @@ button[aria-pressed='true'] {
   color: var(--accent);
 }
 
-.lexicon-page-entry {
+.lexicon-panel-entry {
   min-height: 0;
-  padding: 14px 22px 24px;
+  min-width: 0;
+  padding: 10px 14px 24px;
   overflow-y: auto;
   line-height: 1.5;
 }
 
-.lexicon-page-entry .lexicon-form {
+.lexicon-panel-entry .lexicon-form {
   max-width: 720px;
 }
 
-.lexicon-page-dictionary {
+.lexicon-panel-dictionary {
   margin-top: 18px;
 }
 
@@ -1748,6 +1817,7 @@ button[aria-pressed='true'] {
 
 .ai-chat-composer {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   padding: 8px;
   border-top: 1px solid var(--border);
@@ -1778,17 +1848,69 @@ button[aria-pressed='true'] {
 
 .ai-chat-options {
   display: flex;
-  flex-wrap: wrap;
-  gap: 2px 10px;
+  gap: 4px;
   margin-right: auto;
 }
 
-.ai-chat-attach {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+.ai-chat-option {
+  height: 28px;
+  color: var(--muted);
+}
+
+.ai-chat-option:hover {
+  color: var(--text);
+}
+
+.ai-chat-option-on,
+.ai-chat-option[aria-pressed='true'] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.attach-menu-root {
+  position: relative;
+  display: inline-flex;
+}
+
+.attach-menu {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 0;
+  z-index: 10;
+  display: grid;
+  width: max-content;
+  max-width: 250px;
+  padding: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 30%);
+}
+
+.attach-menu p {
+  margin: 4px 8px 6px;
   color: var(--muted);
   font-size: 11px;
+}
+
+.attach-menu button {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 5px 8px;
+  font-size: 12px;
+  text-align: left;
+  background: transparent;
+  border: none;
+}
+
+.attach-menu button:hover,
+.attach-menu button:focus-visible {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.attach-menu button[aria-checked='false'] svg {
+  visibility: hidden;
 }
 
 .ai-chat-tool {
@@ -2163,8 +2285,31 @@ button.primary {
   gap: 2px;
 }
 
-.sidebar-header > .icon-button {
+.sidebar-header-actions {
+  display: flex;
   align-self: center;
+}
+
+.new-document {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.new-document p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.new-document select {
+  max-width: calc(100% - 24px);
+}
+
+.new-document-actions {
+  display: flex;
+  gap: 6px;
 }
 
 .sidebar-tabs button {
@@ -2492,6 +2637,28 @@ button.primary {
 
 .compare-sentence.compare-same { color: var(--muted); }
 
+/* Phrases the text shares with a draft: marked where they stand, in the app's own color, since they are no fault. */
+.shared-text {
+  max-height: 24rem;
+  overflow-y: auto;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-family: var(--font-serif);
+  font-size: 15px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+
+.shared-phrase {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+
 .term-chip {
   padding: 2px 8px;
   border: 1px solid var(--border);
@@ -2750,6 +2917,40 @@ button.primary {
   border-bottom: none;
 }
 
+/* Under the Tools and Chat tabs alike: the server's state, the model, and the chat's history. */
+.ai-footer {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+}
+
+/* The server's state, then the model in the room left. */
+.ai-footer-line {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.ai-footer .ai-server-line {
+  flex: none;
+  width: auto;
+  margin: 0;
+}
+
+.ai-footer .ai-field {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.ai-footer .ai-field select {
+  width: 100%;
+  min-width: 0;
+}
+
 /* AI server: a line in the AI panel, and the Server tab of AI settings */
 
 .ai-server-line {
@@ -2773,7 +2974,6 @@ button.primary {
   border-color: var(--accent);
 }
 
-.ai-server-note,
 .ai-server-muted {
   overflow: hidden;
   color: var(--muted);
@@ -3076,6 +3276,193 @@ body.resizing {
   display: flex;
   flex: 1;
   min-height: 0;
+}
+
+/* The icons over selected text. */
+.selection-bar {
+  position: fixed;
+  z-index: 30;
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  padding: 3px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 25%);
+}
+
+.selection-bar button:disabled {
+  opacity: 0.35;
+}
+
+.selection-bar-line {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--border);
+}
+
+/* Comments: the words they are about in the text, and the column that lists them. */
+.cm-comment {
+  background: color-mix(in srgb, var(--warn) 26%, transparent);
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.cm-comment-number {
+  padding: 0 2px;
+  color: var(--warn);
+  font-family: var(--font-ui);
+  font-size: 0.62em;
+  font-weight: 600;
+  line-height: 0;
+  cursor: pointer;
+}
+
+.section-grid-reading .cm-comment {
+  background: none;
+  cursor: auto;
+}
+
+.section-grid-reading .cm-comment-number {
+  display: none;
+}
+
+.comments-panel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(270px, 36%);
+  min-height: 0;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+
+.comments-head {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  align-items: center;
+  padding: 6px 6px 6px 12px;
+  font-weight: 600;
+}
+
+.comments-head span {
+  flex: 1;
+}
+
+.comments-list {
+  flex: 1;
+  min-height: 0;
+  padding: 0 8px 12px;
+  overflow-y: auto;
+}
+
+.comments-list h3 {
+  margin: 10px 4px 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.comments-list ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.comment-card {
+  min-width: 0;
+  padding: 6px 8px 8px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.comment-card.open {
+  border-color: var(--warn);
+}
+
+.comment-head {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.comment-number {
+  color: var(--warn);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.comment-quote {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  font-style: italic;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: none;
+  border: none;
+}
+
+.comment-gone {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.comment-card textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 6px;
+  field-sizing: content;
+  color: var(--text);
+  font: inherit;
+  resize: none;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.layers-structure {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 14px;
+  padding: 0;
+  border: none;
+}
+
+.layers-structure legend {
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.layers-structure label {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 13px;
+}
+
+.layers-structure label span {
+  color: var(--muted);
+}
+
+.layers-structure strong {
+  color: var(--text);
 }
 
 /* Reading mode's table of contents: beside the text, or put away to its button. */
@@ -3428,6 +3815,27 @@ button.section-bar-title:hover {
   letter-spacing: 0.04em;
 }
 
+/* The locked layers' tabs, together after the others: one lock before them, and a line between when both are there. */
+.section-tabs-locked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+}
+
+.section-tab + .section-tabs-locked {
+  margin-left: 6px;
+  padding-left: 8px;
+  background: linear-gradient(var(--border), var(--border)) left center / 1px 16px no-repeat;
+}
+
+.section-tab-lock {
+  flex: none;
+  margin: 2px 2px 0 4px;
+  color: var(--muted);
+  opacity: 0.75;
+}
+
 .section-tab:hover {
   color: var(--text);
 }
@@ -3580,9 +3988,9 @@ button.section-bar-title:hover {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  max-width: var(--cell-text-width, 860px);
-  margin: 0 auto;
-  padding: 14px 24px 0;
+  /* As wide as the column, so a table wider than the text goes under it whole; the
+     padding keeps the name itself over the text. */
+  padding: 14px max(24px, calc((100% - var(--cell-text-width, 860px)) / 2 + 24px)) 0;
   font-family: var(--font-source);
   line-height: 1.3;
 }
@@ -3843,9 +4251,481 @@ h5.section-name, h6.section-name { font-size: 1em; color: var(--muted); }
   min-width: 0;
 }
 
+/* A unit's mark, by its name: a ring that fills as the unit comes along, and the word its reading left. */
+.unit-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  align-self: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.unit-mark:hover,
+.unit-mark[data-state='open'] {
+  background: var(--selection);
+  color: var(--text);
+}
+
+.unit-dot {
+  --filled: 0%;
+  box-sizing: border-box;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid var(--accent);
+  border-radius: 50%;
+  background: conic-gradient(var(--accent) var(--filled), transparent 0);
+}
+
+.unit-mark[data-status='to write'] .unit-dot { border-color: var(--idle); }
+.unit-mark[data-status='written'] .unit-dot { --filled: 33%; }
+.unit-mark[data-status='compared'] .unit-dot { --filled: 67%; }
+.unit-mark[data-status='done'] .unit-dot { --filled: 100%; }
+
+/* An article's mark goes by its name, over the document. */
+.section-article-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.section-article-name .document-title {
+  flex: 0 1 auto;
+}
+
+.outline-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.article-dialog p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.article-lock {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.tree-row-wrap > .unit-mark {
+  margin-right: 6px;
+}
+
+.outline-progress {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* The same choices as buttons, over the notes beside a draft being read. */
+.unit-choices {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px 12px 24px;
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+.unit-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.unit-choice-name {
+  flex: 0 0 100%;
+  color: var(--muted);
+}
+
+.unit-choice button {
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.unit-choice button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.unit-choice button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* A unit's draft on its own page: the draft, and the notes beside it, in view as the draft scrolls. */
+.read-draft {
+  --unit-nav: 40px;
+}
+
+/* The arrows to the next unit stay in reach at the end of a long draft. */
+.read-draft .section-page-nav {
+  position: sticky;
+  top: calc(var(--bar-height, 0px) - 8px);
+  z-index: 7;
+  box-sizing: border-box;
+  height: var(--unit-nav);
+  max-width: none;
+  margin: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  /* Nothing shows through between it and the bar above. */
+  box-shadow: 0 -8px 0 var(--bg);
+}
+
+.read-draft .section-main > .section-row > .section-name-line {
+  top: calc(var(--bar-height, 0px) + var(--unit-nav) - 8px);
+  box-shadow: 0 -8px 0 var(--row-bg, var(--bg));
+}
+
+.read-draft .cell-sticky {
+  top: calc(var(--bar-height, 0px) + var(--unit-nav) - 8px);
+  max-height: min(100%, calc(var(--view-height, 100vh) - var(--bar-height, 0px) - var(--unit-nav)));
+}
+
+.read-draft .section-row {
+  --row-columns: minmax(0, 1.7fr) minmax(250px, 1fr);
+}
+
+.read-draft .section-row:not(.secondary-hidden) {
+  min-height: calc(var(--view-height, 100vh) - var(--bar-height, 0px) - 60px);
+}
+
+.read-draft .cell-sticky > .cell-frame {
+  flex: 1 1 auto;
+  min-height: 12rem;
+}
+
+/* A writing session, on its unit's page (it shares the draft-reading page's layout). */
+.session-bar {
+  flex-wrap: wrap;
+  white-space: nowrap;
+}
+
+.session-steps {
+  display: inline-flex;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.session-steps button {
+  padding: 3px 11px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+}
+
+.session-steps button + button {
+  border-left: 1px solid var(--border);
+}
+
+.session-steps button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.session-space {
+  flex: 1;
+}
+
+.session-time,
+.session-end {
+  display: inline-flex;
+  flex: 0 1 auto;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px 9px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+}
+
+.session-time > span:first-child {
+  flex: none;
+}
+
+.session-mind {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-time:hover,
+.session-end {
+  flex-shrink: 0;
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.session-time:hover {
+  flex-shrink: 1;
+}
+
+.session-next {
+  /* The name under it paints 8px over itself, to cover text scrolling by. */
+  margin: 12px 24px 14px;
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+
+.session-next > span {
+  color: var(--muted);
+}
+
+.settings-section > .session-next {
+  margin: 0 0 14px;
+}
+
+.session-compare .section-row {
+  --row-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.session-shared {
+  flex: none;
+  max-height: 40%;
+  overflow-y: auto;
+  margin: 0;
+  padding: 10px 16px 10px 24px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+.session-shared ul {
+  margin: 6px 0 0;
+  padding-left: 16px;
+}
+
+.session-shared li {
+  margin: 3px 0;
+}
+
+.session-shared .link-button {
+  text-align: left;
+}
+
+.session-fields {
+  padding-bottom: 14px;
+}
+
+.session-fields input:not([type='checkbox']),
+.session-fields select {
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.session-ask {
+  margin: 0 0 8px;
+}
+
+.session-capacities {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.session-capacities button {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  text-align: left;
+}
+
+.session-capacities button:hover,
+.session-capacities button:focus-visible {
+  border-color: var(--accent);
+}
+
+.session-room {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.session-ending > p:first-child {
+  margin: 0 0 12px;
+}
+
+.session-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin: 12px 0;
+}
+
+.session-facts input[type='number'] {
+  width: 5.5em;
+}
+
+.session-ending .unit-choices {
+  padding: 12px 0 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 0;
+}
+
+.session-drop {
+  margin-right: auto;
+}
+
+.modal.session-record {
+  width: min(620px, 100%);
+}
+
+.session-fields > button {
+  justify-self: start;
+}
+
+.session-total {
+  margin: 0 0 12px;
+}
+
+.session-paper {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 0.7fr);
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+
+.session-paper label {
+  display: grid;
+  gap: 4px;
+}
+
+.session-paper input,
+.session-paper select {
+  width: 100%;
+  min-width: 0;
+}
+
+.session-wide {
+  grid-column: 1 / -1;
+}
+
+div.session-wide {
+  display: flex;
+  gap: 8px;
+}
+
+.session-list {
+  max-height: 46vh;
+  margin: 14px 0 8px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.session-list li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.session-when,
+.session-left {
+  display: block;
+  font-size: 12px;
+}
+
+.session-when {
+  color: var(--muted);
+}
+
+.jot-fields {
+  display: grid;
+  gap: 12px;
+}
+
+.ai-own-words {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-bottom: 12px;
+}
+
+.ai-own-words small {
+  display: block;
+  color: var(--muted);
+}
+
+@container section-grid (max-width: 560px) {
+  .session-mind {
+    display: none;
+  }
+}
+
 /* Narrow (a phone, or a squeezed window): one column, the secondary side under the
    primary one, at most as tall as the primary text. */
 @container section-grid (max-width: 720px) {
+  /* The notes come over the draft: under it they would be a long way down. */
+  .read-draft .section-name-line {
+    order: -2;
+  }
+
+  .read-draft .section-secondary {
+    order: -1;
+    border-top: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .read-draft .cell-sticky > .cell-frame {
+    min-height: 0;
+  }
+
+  .read-draft .section-secondary .cell-body {
+    max-height: 9rem;
+  }
+
+  .read-draft .section-row {
+    align-content: start;
+  }
+
+  /* To compare, the writer's text comes first, and the draft has room under it. */
+  .session-compare .section-secondary {
+    order: 0;
+    border-top: 1px solid var(--border);
+    border-bottom: 0;
+  }
+
+  .session-compare .section-secondary .cell-body {
+    max-height: 60vh;
+  }
+
   .section-row,
   .section-row.secondary-hidden {
     grid-template-columns: minmax(0, 1fr);
@@ -3963,7 +4843,7 @@ h5.section-name, h6.section-name { font-size: 1em; color: var(--muted); }
 
 .layers-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 96px 64px 30px;
+  grid-template-columns: minmax(0, 1fr) 96px 68px 64px 52px 30px;
   align-items: center;
   gap: 8px;
   margin-bottom: 6px;
@@ -4035,7 +4915,7 @@ h5.section-name, h6.section-name { font-size: 1em; color: var(--muted); }
   border-color: var(--danger, #b3412f);
 }
 
-/* Shown: an icon that is muted when off and takes the accent when on. */
+/* Shown and Lock: an icon that is muted when off and takes the accent when on. */
 .layers-toggle {
   display: inline-flex;
   align-items: center;
@@ -4123,7 +5003,7 @@ h5.section-name, h6.section-name { font-size: 1em; color: var(--muted); }
   text-overflow: ellipsis;
 }
 
-.ai-chat-attachment-file .ai-chat-attachment-label {
+.ai-chat-attachment-scope .ai-chat-attachment-label {
   font-weight: 600;
 }
 
@@ -4144,7 +5024,7 @@ h5.section-name, h6.section-name { font-size: 1em; color: var(--muted); }
 .ai-chat-bar {
   display: flex;
   gap: 8px;
-  align-items: baseline;
+  align-items: center;
   min-width: 0;
   font-size: 12px;
 }
@@ -4156,10 +5036,6 @@ h5.section-name, h6.section-name { font-size: 1em; color: var(--muted); }
   color: var(--muted);
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-
-.ai-chat-bar > .link-button:last-child {
-  margin-left: auto;
 }
 
 .chat-history ul {
@@ -4224,13 +5100,13 @@ h5.section-name, h6.section-name { font-size: 1em; color: var(--muted); }
 
 /* An empty section: only its name, until it is clicked (SectionGrid.tsx, openEmpty).
    CodeMirror draws an empty text as one line holding only a <br>. */
-.section-row:has(> .section-primary:not(:focus-within) .cm-content > .cm-line:only-child > br:only-child),
-.section-row:has(> .section-primary .cell-asleep:empty) {
+.section-row:not(.section-whole):has(> .section-primary:not(:focus-within) .cm-content > .cm-line:only-child > br:only-child),
+.section-row:not(.section-whole):has(> .section-primary .cell-asleep:empty) {
   cursor: text;
 }
 
-.section-primary:not(:focus-within):has(.cm-content > .cm-line:only-child > br:only-child) > .cell-body,
-.section-primary:has(.cell-asleep:empty) > .cell-body {
+.section-row:not(.section-whole) > .section-primary:not(:focus-within):has(.cm-content > .cm-line:only-child > br:only-child) > .cell-body,
+.section-row:not(.section-whole) > .section-primary:has(.cell-asleep:empty) > .cell-body {
   height: 8px;
   overflow: hidden;
 }
@@ -4265,4 +5141,165 @@ h5.section-name, h6.section-name { font-size: 1em; color: var(--muted); }
 
 .section-grid-reading .section-main-head {
   display: none;
+}
+
+/* Ask my notes (NotesPanel.tsx) */
+.notes-panel textarea {
+  width: 100%;
+  padding: 5px 8px;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  outline: none;
+  resize: vertical;
+}
+
+.notes-panel textarea:focus {
+  border-color: var(--accent);
+}
+
+.notes-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.notes-row > .lexical-hint {
+  flex: 1;
+}
+
+.notes-end {
+  padding: 8px 12px;
+}
+
+.notes-setup,
+.notes-answer {
+  padding: 4px 12px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.notes-setup {
+  font-size: 13px;
+}
+
+.notes-setup p {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+
+.notes-setup details {
+  margin-top: 8px;
+}
+
+.notes-folder {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: baseline;
+  margin: 4px 0;
+}
+
+.notes-folder label {
+  flex: 1;
+}
+
+.notes-folder .lexical-hint {
+  flex-basis: 100%;
+}
+
+.notes-model {
+  display: block;
+  margin-top: 8px;
+}
+
+.notes-answer {
+  line-height: 1.55;
+  user-select: text;
+}
+
+.notes-answer p {
+  margin: 6px 0;
+}
+
+.notes-answer .notes-point {
+  padding-left: 12px;
+  border-left: 2px solid var(--border);
+}
+
+.notes-quote {
+  cursor: pointer;
+  background: var(--search-match);
+  border-radius: 2px;
+}
+
+.notes-unfound {
+  text-decoration: underline wavy;
+  text-decoration-color: var(--danger, #b3261e);
+}
+
+.notes-answer .notes-warning {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.notes-number {
+  display: inline-block;
+  min-width: 18px;
+  min-height: 0;
+  margin: 0 1px;
+  padding: 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.notes-passage {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  outline: none;
+}
+
+.notes-passage:focus {
+  background: var(--raised);
+}
+
+.notes-passage h4 {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  margin: 0 0 4px;
+  overflow: hidden;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.notes-passage p {
+  margin: 4px 0;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.notes-passage .notes-around {
+  color: var(--muted);
+}
+
+.notes-passage mark {
+  color: var(--text);
+  background: var(--search-match);
+  border-radius: 2px;
+}
+
+.notes-passage-actions {
+  display: flex;
+  gap: 12px;
 }

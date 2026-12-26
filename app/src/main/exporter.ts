@@ -4,8 +4,10 @@ import { pathToFileURL } from 'node:url'
 
 import { marked } from 'marked'
 
+import { stripComments } from '../shared/comments'
 import { demoteHeadings, splitSections } from '../shared/document'
 import type { ExportOptions } from '../shared/ipc'
+import { isOneText } from '../shared/layerStats'
 import { finishedText, layerLabel } from '../shared/layers'
 import type { LayerNames } from '../shared/notes'
 import { DEFAULT_PREFERENCES, type ExportPreferences } from '../shared/preferences'
@@ -52,19 +54,24 @@ export function plainLinks(markdown: string, resolveImage: (name: string) => str
  * blocks. A layer export gives each section's layer under the section's heading; the
  * notes export gives all of a section's layers, each under its own subheading when
  * there is more than one. With a title, the title is the only top-level heading and
- * the rest move down one.
+ * the rest move down one. A layer that is one text, not in sections, is exported as it is.
  */
 export function exportMarkdown(text: string, title: string, options: Pick<ExportOptions, 'content' | 'includeTitle'>, layers?: LayerNames): ExportedMarkdown {
   const level = options.includeTitle ? 2 : 1
   const parts: string[] = options.includeTitle ? [`# ${title}`] : []
   const sections = splitSections(text, layers)
   if (options.content === 'output') {
-    const output = finishedText(text, layers).trim()
+    const output = stripComments(finishedText(text, layers)).trim()
     if (output) parts.push(options.includeTitle ? demoteHeadings(output, 2) : output)
     return { markdown: `${parts.join('\n\n')}\n`, sections: sections.filter((section) => section.output).length, skipped: [] }
   }
   const only = options.content.startsWith('layer:') ? options.content.slice('layer:'.length) : null
   const order = layers ? [...layers] : ['notes']
+  if (only && isOneText(sections, only, layers ?? null)) {
+    const content = stripComments(sections[0].layers[only]).trim()
+    parts.push(options.includeTitle ? demoteHeadings(content, 2) : content)
+    return { markdown: `${parts.join('\n\n')}\n`, sections: 1, skipped: [] }
+  }
   const skipped: string[] = []
   let count = 0
   for (const section of sections) {
@@ -79,7 +86,7 @@ export function exportMarkdown(text: string, title: string, options: Pick<Export
     if (present.length === 1) parts.push(demoteHeadings(section.layers[present[0]], level + 1))
     else for (const layer of present) parts.push(`${'#'.repeat(level + 1)} ${layerLabel(layer)}`, demoteHeadings(section.layers[layer], level + 2))
   }
-  return { markdown: `${parts.join('\n\n')}\n`, sections: count, skipped }
+  return { markdown: `${stripComments(parts.join('\n\n'))}\n`, sections: count, skipped }
 }
 
 function escapeHtml(text: string): string {

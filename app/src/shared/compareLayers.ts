@@ -4,7 +4,7 @@
 // sentence was cut, this one added" rather than as scattered words.
 
 import { splitSections } from './document'
-import { layerText } from './layerStats'
+import { isOneText, layerText } from './layerStats'
 import type { LayerNames } from './notes'
 import { countWords } from './text'
 
@@ -100,13 +100,32 @@ const similarityOf = (kept: number, added: number, removed: number) => {
   return total === 0 ? 100 : Math.round(((kept * 2) / total) * 100)
 }
 
-/** Layer `from` against layer `to`, section by section (titled sections only). */
+/** What two layers are compared by. */
+export interface ComparedText {
+  title: string
+  line: number
+  before: string
+  after: string
+}
+
+/** The name and line of the one row there is when either layer is a text of its own. */
+export const WHOLE_TEXT = { title: 'The whole text', line: 0 }
+
+/** The two layers' texts to compare: section by section, or all of each when either is one text, not in sections. */
+export function comparedTexts(text: string, names: LayerNames, from: string, to: string): ComparedText[] {
+  const sections = splitSections(text, names)
+  if ([from, to].some((layer) => layer !== 'output' && isOneText(sections, layer, names))) {
+    const all = (layer: string) => sections.map((section) => layerText(section, layer, names).trim()).filter(Boolean).join('\n\n')
+    return [{ ...WHOLE_TEXT, before: all(from), after: all(to) }]
+  }
+  return sections.flatMap((section) => (section.title === null ? [] : [{ title: section.title, line: section.line, before: layerText(section, from, names), after: layerText(section, to, names) }]))
+}
+
+/** Layer `from` against layer `to`, section by section (titled sections only), or as wholes when either is one text. */
 export function compareLayers(text: string, names: LayerNames, from: string, to: string): LayerComparison {
   const sections: SectionComparison[] = []
-  for (const section of splitSections(text, names)) {
-    if (section.title === null) continue
-    const before = layerText(section, from, names)
-    const after = layerText(section, to, names)
+  for (const section of comparedTexts(text, names, from, to)) {
+    const { before, after } = section
     const counts = before === after ? { added: 0, removed: 0, kept: countWords(before) } : changeCounts(compareSentences(before, after))
     sections.push({
       title: section.title,

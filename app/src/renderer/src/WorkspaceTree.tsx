@@ -1,23 +1,22 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from 'react'
 
-import { type SectionSummary, summarizeSections } from '../../shared/document'
-import { layerNamesOf } from '../../shared/layers'
+import { WHOLE_ID } from '../../shared/layerFiles'
 import { folderName } from '../../shared/format'
 import type { FolderListing } from '../../shared/ipc'
 import { dirname, joinPath, samePath } from '../../shared/paths'
-import { onDiskChange, touchesFile, touchesFolder } from './changes'
+import type { SectionFields, UnitChange } from '../../shared/units'
+import { onDiskChange, touchesFolder, touchesMainFile } from './changes'
 import { FilesIcon, OutlineIcon, SearchIcon } from './icons'
 import { ContextMenu } from './menu'
 import { errorMessage, type OpenTarget } from './target'
+import { UnitMark } from './UnitMark'
 import { ChevronDown, ChevronRight, FilePlus, FolderPlus, X } from 'lucide-react'
 
 export interface TreeActions {
   target: OpenTarget | null
   open: (target: OpenTarget) => void
-  /** Opens a file and scrolls to a line. */
-  openAt: (path: string, line: number) => void
-  /** Moves the `from`th section of a file to the place of the `to`th. */
-  moveSection: (file: string, from: number, to: number) => Promise<void>
+  /** Changes a unit's status or reading mark, in the open document or on disk. */
+  changeUnit: (file: string, id: string, change: UnitChange) => void
   /** Renames a folder on disk, keeping whatever is open inside it open. */
   renameFolder: (folder: string, name: string) => Promise<void>
   /** Renames a file on disk, keeping it open if it is. */
@@ -75,39 +74,34 @@ function NameInput({ initial, placeholder, depth, onSubmit, onCancel }: {
   )
 }
 
-/** A file's `#` sections, read from disk and kept current while it is expanded. */
-function useFileSections(path: string, enabled: boolean): SectionSummary[] {
-  const [sections, setSections] = useState<SectionSummary[]>([])
-  const load = useCallback(() => window.verdandi.files.read(path, { allowMissing: true }).then(
-    (document) => setSections(document.mtimeMs === null ? [] : summarizeSections(document.text, layerNamesOf(document)).filter((section) => section.title !== null)),
-    () => setSections([]),
-  ), [path])
-  useEffect(() => {
-    if (enabled) void load()
-  }, [enabled, load])
-  useEffect(() => {
-    if (!enabled) return
-    return onDiskChange((paths) => {
-      if (touchesFile(paths, path)) void load()
-    })
-  }, [enabled, path, load])
-  return sections
+/** An article's marks as its folder listed them, then kept current from its main file. */
+function useArticleMarks(path: string, listed: SectionFields | null): SectionFields | null {
+  const [marks, setMarks] = useState(listed)
+  const [seen, setSeen] = useState(listed)
+  if (seen !== listed) {
+    setSeen(listed)
+    setMarks(listed)
+  }
+  useEffect(() => onDiskChange((paths) => {
+    if (touchesMainFile(paths, path)) void window.verdandi.folders.read(path).then((listing) => setMarks(listing.article ?? null), () => {})
+  }), [path])
+  return marks
 }
 
-function FileRow({ folder, name, depth, onRemoveRoot }: {
+function FileRow({ folder, name, depth, article, onRemoveRoot }: {
   folder: string
   name: string
   depth: number
+  /** An article's marks; null for any other document. */
+  article: SectionFields | null
   /** A workspace folder that is itself a document: removed from the workspace, never deleted from here. */
   onRemoveRoot?: () => void
 }) {
   const tree = useTree()
   const [renaming, setRenaming] = useState(false)
-  const [expanded, setExpanded] = useState(false)
-  const [drag, setDrag] = useState<{ from: number | null; over: number | null }>({ from: null, over: null })
   const path = joinPath(folder, name)
   const selected = tree.target !== null && samePath(tree.target.path, path)
-  const sections = useFileSections(path, expanded)
+  const marks = useArticleMarks(path, article)
 
   if (renaming) {
     return (
@@ -140,22 +134,10 @@ function FileRow({ folder, name, depth, onRemoveRoot }: {
             style={indent(depth)}
             onClick={() => tree.open({ path })}
             onDoubleClick={() => setRenaming(true)}
-            aria-expanded={expanded}
             title={path}
           >
-            <span
-              className="tree-chevron"
-              role="button"
-              aria-label={expanded ? 'Hide sections' : 'Show sections'}
-              title={expanded ? 'Hide sections' : 'Show sections'}
-              onClick={(event) => {
-                event.stopPropagation()
-                setExpanded(!expanded)
-              }}
-              onDoubleClick={(event) => event.stopPropagation()}
-            >
-              {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-            </span>
+            {/* Keeps the name in line with the folders', which have an arrow here. */}
+            <span className="tree-chevron" aria-hidden="true" />
             <span className="tree-label">{documentName(name)}</span>
           </button>
           {onRemoveRoot && (
@@ -163,46 +145,9 @@ function FileRow({ folder, name, depth, onRemoveRoot }: {
               <button type="button" className="icon-button" title="Remove from workspace (files are not touched)" onClick={onRemoveRoot}><X size={14} aria-hidden="true" /></button>
             </span>
           )}
+          {marks && <UnitMark name={documentName(name)} fields={marks} onChange={(change) => tree.changeUnit(path, WHOLE_ID, change)} />}
         </div>
       </ContextMenu>
-      {expanded && (
-        <ul className="tree">
-          {sections.length === 0 && <li className="tree-note" style={indent(depth + 1, 18)}>No sections yet</li>}
-          {sections.map((section, index) => (
-            <li
-              key={`${section.line}:${section.title}`}
-              className={`${drag.from === index ? 'dragging' : ''}${drag.from !== null && drag.over === index && drag.from !== index ? ' drop-target' : ''}`}
-              draggable
-              onDragStart={(event) => {
-                event.dataTransfer.effectAllowed = 'move'
-                event.dataTransfer.setData('text/plain', section.title ?? '')
-                setDrag({ from: index, over: null })
-              }}
-              onDragOver={(event) => {
-                if (drag.from === null) return
-                event.preventDefault()
-                if (drag.over !== index) setDrag({ from: drag.from, over: index })
-              }}
-              onDrop={(event) => {
-                event.preventDefault()
-                if (drag.from !== null && drag.from !== index) void tree.moveSection(path, drag.from, index)
-                setDrag({ from: null, over: null })
-              }}
-              onDragEnd={() => setDrag({ from: null, over: null })}
-            >
-              <button
-                type="button"
-                className="tree-row tree-section"
-                style={indent(depth + 1, 18 + (section.level - Math.min(...sections.map((item) => item.level))) * 12)}
-                onClick={() => tree.openAt(path, section.line)}
-                title={section.title ?? undefined}
-              >
-                <span className="tree-label">{section.title}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
     </li>
   )
 }
@@ -264,7 +209,7 @@ function FolderNode({ path, depth, initiallyOpen = false, onRemoveRoot }: {
   const title = folderName(path)
   // A workspace folder that is a document lists as that document, not as the files that make it up.
   if (depth === 0 && listing?.document) {
-    return <FileRow folder={dirname(path)} name={title} depth={0} onRemoveRoot={onRemoveRoot} />
+    return <FileRow folder={dirname(path)} name={title} depth={0} article={listing.article ?? null} onRemoveRoot={onRemoveRoot} />
   }
 
   return (
@@ -330,7 +275,7 @@ function FolderNode({ path, depth, initiallyOpen = false, onRemoveRoot }: {
             <FolderNode key={name} path={joinPath(path, name)} depth={depth + 1} />
           ))}
           {listing?.files.map((name) => (
-            <FileRow key={name} folder={path} name={name} depth={depth + 1} />
+            <FileRow key={name} folder={path} name={name} depth={depth + 1} article={listing.articles?.[name] ?? null} />
           ))}
           {editing === 'document' && (
             <NameInput initial="" placeholder="Document name" depth={depth + 1} onSubmit={createDocument} onCancel={() => setEditing(null)} />
@@ -339,6 +284,69 @@ function FolderNode({ path, depth, initiallyOpen = false, onRemoveRoot }: {
         </ul>
       )}
     </li>
+  )
+}
+
+/**
+ * The header's New document: a name, and which folder it goes in. The folder of the open
+ * document comes first, then the workspace's folders; one that is itself a document can't hold another.
+ */
+function NewDocument({ roots, target, onCreated, onClose }: {
+  roots: string[]
+  target: OpenTarget | null
+  onCreated: (folder: string) => void
+  onClose: () => void
+}) {
+  const [places, setPlaces] = useState<string[] | null>(null)
+  const [place, setPlace] = useState('')
+  const [name, setName] = useState('')
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let active = true
+    const open = target && !roots.some((root) => samePath(root, target.path)) ? [dirname(target.path)] : []
+    const candidates = [...open, ...roots.filter((root) => !open.some((folder) => samePath(folder, root)))]
+    void Promise.all(candidates.map((folder) => window.verdandi.folders.read(folder).then((listing) => (listing.document ? null : folder), () => null))).then((found) => {
+      if (!active) return
+      const usable = found.filter((folder) => folder !== null)
+      setPlaces(usable)
+      setPlace((current) => (usable.includes(current) ? current : usable[0] ?? ''))
+    })
+    return () => { active = false }
+  }, [roots, target])
+
+  const create = () => {
+    const wanted = name.trim().replace(/\.(md|markdown|txt)$/i, '')
+    if (!wanted || !place) return
+    window.verdandi.documents.create(place, wanted).then(onCreated, (reason: unknown) => setError(errorMessage(reason)))
+  }
+
+  if (places === null) return null
+  return (
+    <form
+      className="new-document"
+      onSubmit={(event) => {
+        event.preventDefault()
+        create()
+      }}
+      onKeyDown={(event) => { if (event.key === 'Escape') onClose() }}
+    >
+      {places.length === 0 ? (
+        <p>Every folder here is itself a document. Add a folder to keep new ones in.</p>
+      ) : (
+        <>
+          <input className="tree-input" autoFocus value={name} placeholder="Document name" aria-label="Document name" onChange={(event) => setName(event.target.value)} />
+          <label>in <select value={place} onChange={(event) => setPlace(event.target.value)}>
+            {places.map((folder) => <option key={folder} value={folder} title={folder}>{folderName(folder)}</option>)}
+          </select></label>
+        </>
+      )}
+      {error && <p className="status-error" role="alert">{error}</p>}
+      <span className="new-document-actions">
+        {places.length > 0 && <button type="submit" disabled={!name.trim()}>Create</button>}
+        <button type="button" onClick={onClose}>Cancel</button>
+      </span>
+    </form>
   )
 }
 
@@ -369,6 +377,7 @@ const SIDEBAR_TABS: { id: SidebarTab; label: string; icon: () => ReactNode; titl
 export function WorkspaceTree({
   roots, onAddRoot, onRemoveRoot, tab, onTab, outline, search, collapsed, onToggle, resizer, ...actions
 }: WorkspaceTreeProps) {
+  const [creating, setCreating] = useState(false)
   if (collapsed) {
     return (
       <nav className="side-rail left-rail" aria-label="Sidebar">
@@ -394,9 +403,25 @@ export function WorkspaceTree({
             ))}
           </nav>
           {tab === 'files' && (
-            <button type="button" className="icon-button" onClick={onAddRoot} title="Add folder…" aria-label="Add folder"><FolderPlus size={14} aria-hidden="true" /></button>
+            <span className="sidebar-header-actions">
+              {roots.length > 0 && (
+                <button type="button" className="icon-button" onClick={() => setCreating(!creating)} title="New document…" aria-label="New document" aria-expanded={creating}><FilePlus size={14} aria-hidden="true" /></button>
+              )}
+              <button type="button" className="icon-button" onClick={onAddRoot} title="Add folder…" aria-label="Add folder"><FolderPlus size={14} aria-hidden="true" /></button>
+            </span>
           )}
         </header>
+        {tab === 'files' && creating && roots.length > 0 && (
+          <NewDocument
+            roots={roots}
+            target={actions.target}
+            onClose={() => setCreating(false)}
+            onCreated={(folder) => {
+              setCreating(false)
+              actions.open({ path: folder })
+            }}
+          />
+        )}
         {tab === 'search' ? search : tab === 'outline' ? outline : roots.length === 0 ? (
           <>
             <p className="sidebar-empty">No folders yet. Folders are edited in place; nothing is copied.</p>

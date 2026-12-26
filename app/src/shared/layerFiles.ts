@@ -7,11 +7,16 @@
 
 import { isMap, isSeq } from 'yaml'
 
+import { type DocComment, splitComments } from './comments'
 import { editFields, isLayerName, type Layer, layerNameOf, parseLayers, readFields, splitFrontmatter, stableId } from './layers'
 import { classifyBlocks } from './notes'
 import { extractSectionMarkers, sectionMarkerLine } from './text'
+import { markFields, OWN_WORDS_KEY, TRACK_UNITS_KEY } from './units'
 
 export const DEFAULT_SECTION_LEVEL = 2
+
+/** The id of the one section a whole document (`structure: whole`) is shown as. */
+export const WHOLE_ID = 'whole'
 
 /** A declared layer, with the file it is in when that is not the default name. */
 export interface LayerDeclaration extends Layer {
@@ -84,13 +89,31 @@ const content = (lines: readonly string[]) => trimLines(lines).join('\n')
 // ---------------------------------------------------------------------------
 // The main file
 
+export type DocumentStructure = 'whole' | 'sections'
+
 export interface MainFile {
   yaml: string | null
+  /** The heading level that starts a section, or 0 for a whole document, which has no sections. */
   level: number
+  /**
+   * `sections`: every file has the same sections, matched by heading. `whole`: each file is a
+   * text of its own, with whatever headings it likes.
+   */
+  structure: DocumentStructure
   layers: LayerDeclaration[]
+  /** The layers under `locked-layers`, which can't be edited (`output` is the text itself). */
+  locked: string[]
+  /** `track-units: true`: the document shows its units' status and reading marks. */
+  trackUnits: boolean
+  /** `my-words-only: true`: the AI can’t put words into the document. */
+  ownWords: boolean
   /** Each section's fields under `sections`, by name, as written (with `heading`). */
   fields: Record<string, Record<string, unknown>>
+  /** The document’s own marks (`status`, `reading`, `done`), for a whole document, which is one unit. */
+  marks: Record<string, unknown>
   split: HeadingSplit
+  /** The text's comments, from the table at the end of the file. */
+  comments: DocComment[]
 }
 
 /** Whether a file is a document's main file (or a §3b document note: both say `verdandi: document`). */
@@ -105,9 +128,18 @@ function parseDeclarations(value: unknown): LayerDeclaration[] {
     if (!item || typeof item !== 'object') continue
     const entry = item as Record<string, unknown>
     const layer = layers.find((candidate) => candidate.name === layerNameOf(String(entry.name ?? '')))
-    if (layer && typeof entry.file === 'string' && entry.file.trim()) layer.file = entry.file.trim()
+    if (!layer) continue
+    if (typeof entry.file === 'string' && entry.file.trim()) layer.file = entry.file.trim()
+    if (entry.structure === 'whole') layer.whole = true
   }
   return layers
+}
+
+/** `locked-layers` as layer names: the text itself is written `text`, and is `output` here. */
+function parseLocked(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const names = value.map((item) => layerNameOf(String(item ?? ''))).filter(Boolean)
+  return [...new Set(names.map((name) => (name === 'text' ? 'output' : name)))]
 }
 
 function parseSectionFields(value: unknown): Record<string, Record<string, unknown>> {
@@ -120,12 +152,20 @@ function parseSectionFields(value: unknown): Record<string, Record<string, unkno
 }
 
 export function parseMainFile(text: string): MainFile {
-  const { yaml, body } = splitFrontmatter(text)
+  const { yaml, body: written } = splitFrontmatter(text)
+  const { body, comments } = splitComments(written)
   const values = readFields(yaml)
-  const level = typeof values['section-level'] === 'number' && Number.isInteger(values['section-level'])
+  const structure = values.structure === 'whole' ? 'whole' : 'sections'
+  const level = structure === 'whole' ? 0 : typeof values['section-level'] === 'number' && Number.isInteger(values['section-level'])
     ? Math.min(Math.max(values['section-level'], 1), 6)
     : DEFAULT_SECTION_LEVEL
-  return { yaml, level, layers: parseDeclarations(values.layers), fields: parseSectionFields(values.sections), split: splitAtHeadings(body, level) }
+  return { yaml, level, structure, comments, layers: parseDeclarations(values.layers), locked: parseLocked(values['locked-layers']), trackUnits: values[TRACK_UNITS_KEY] === true, ownWords: values[OWN_WORDS_KEY] === true, fields: parseSectionFields(values.sections), marks: markFields(values), split: splitAtHeadings(body, level) }
+}
+
+/** The marks of a main file's article: a whole document that tracks its status. Null for any other. */
+export function articleMarks(text: string): Record<string, unknown> | null {
+  const values = readFields(splitFrontmatter(text).yaml)
+  return values.verdandi === 'document' && values.structure === 'whole' && values[TRACK_UNITS_KEY] === true ? markFields(values) : null
 }
 
 /** A layer's file name: the one declared, or `<Document> - <Layer>.md`. */
@@ -224,15 +264,25 @@ function block(layer: string, lines: readonly string[]): string | null {
  * The working text of a document: the preamble (the main file's, then each
  * layer's as a block), then each section as its marker, its text, and its layers'
  * blocks in the order they are declared. `layerFiles` has each declared layer's
- * file body (without frontmatter), or null when it has no file.
+ * file body (without frontmatter), or null when it has no file. A layer that is a
+ * text of its own (`whole`) is all in the preamble, headings and all. A whole document
+ * is one section, called `name`, holding all of each file.
  */
-export function assembleWorkingText(main: MainFile, layerFiles: ReadonlyMap<string, string | null>): Assembled {
+export function assembleWorkingText(main: MainFile, layerFiles: ReadonlyMap<string, string | null>, name = 'Document'): Assembled {
+  if (main.structure === 'whole') {
+    const parts = [content(main.split.preamble), ...main.layers.map((layer) => block(layer.name, (layerFiles.get(layer.name) ?? '').split('\n')))]
+    return {
+      text: [sectionMarkerLine(name, { id: WHOLE_ID }), parts.filter(Boolean).join('\n\n')].filter(Boolean).join('\n'),
+      sections: [], strays: [], paired: [], orphanFields: Object.keys(main.fields),
+    }
+  }
   const names = main.split.sections.map((section) => section.name)
   const sectionIds = ids(names)
   const strays: StraySection[] = []
   const paired: Assembled['paired'] = []
   const perLayer = main.layers.map((layer) => {
     const body = layerFiles.get(layer.name)
+    if (layer.whole) return { name: layer.name, preamble: (body ?? '').split('\n'), matched: [] }
     const split = body ? splitAtHeadings(body, main.level) : { preamble: [], sections: [] }
     const match = matchLayer(names, split)
     strays.push(...match.strays.map((stray) => ({ layer: layer.name, name: stray.name, lines: stray.lines })))
@@ -242,7 +292,8 @@ export function assembleWorkingText(main: MainFile, layerFiles: ReadonlyMap<stri
 
   const parts: string[] = []
   const preamble = [content(main.split.preamble), ...perLayer.map((layer) => block(layer.name, layer.preamble))].filter((part): part is string => Boolean(part))
-  if (preamble.length > 0) parts.push(preamble.join('\n\n'))
+  // An empty line keeps a place before the first section for a layer that is a text of its own.
+  if (preamble.length > 0 || main.layers.some((layer) => layer.whole)) parts.push(preamble.join('\n\n'))
   const sections: AssembledSection[] = main.split.sections.map((section, index) => {
     const own = main.fields[section.name] ?? {}
     const heading = own.heading !== false
@@ -332,6 +383,26 @@ export function writeBody(level: number, preamble: readonly string[], sections: 
   return parts.length > 0 ? `${parts.join('\n\n')}\n` : ''
 }
 
+/**
+ * A whole document's text and layers as one run of lines each. Sections come from a
+ * version saved while the document had them: their names go back in as headings.
+ */
+export function flattenWorkingText(working: WorkingText): WorkingText['preamble'] {
+  const text: string[] = [...working.preamble.text]
+  const layers: Record<string, string[]> = Object.fromEntries(Object.entries(working.preamble.layers).map(([name, lines]) => [name, [...lines]]))
+  const add = (to: string[], name: string | null, lines: readonly string[]) => {
+    if (to.length > 0) to.push('')
+    if (name !== null) to.push(`## ${name}`, '')
+    to.push(...lines)
+  }
+  for (const section of working.sections) {
+    const name = section.id === WHOLE_ID ? null : section.name
+    if (name !== null || section.text.length > 0) add(text, name, section.text)
+    for (const [layer, lines] of Object.entries(section.layers)) if (lines.length > 0) add(layers[layer] ??= [], name, lines)
+  }
+  return { text: trimLines(text), layers }
+}
+
 /** What a body holds, to tell whether writing it again would change anything but its spacing. */
 export function bodyKey(body: string, level: number, ordered: boolean): string {
   const split = splitAtHeadings(body, level)
@@ -343,7 +414,7 @@ export function bodyKey(body: string, level: number, ordered: boolean): string {
 /** The YAML value for a layer, as written in the main file. */
 function declarationValue(layer: LayerDeclaration): Record<string, unknown> {
   const name = layer.label ?? layer.name
-  return layer.file ? { name, kind: layer.kind, file: layer.file } : { name, kind: layer.kind }
+  return { name, kind: layer.kind, ...(layer.file ? { file: layer.file } : {}), ...(layer.whole ? { structure: 'whole' } : {}) }
 }
 
 /**
@@ -373,11 +444,13 @@ const sameValue = (left: unknown, right: unknown) => JSON.stringify(left) === JS
  * The main file's frontmatter with new layers or section fields, keeping its
  * comments and other keys. A value that is unchanged is not touched.
  */
-export function writeMainYaml(yaml: string | null, change: { layers?: readonly LayerDeclaration[]; fields?: Record<string, Record<string, unknown>>; level?: number }): string {
+export function writeMainYaml(yaml: string | null, change: { layers?: readonly LayerDeclaration[]; locked?: readonly string[]; fields?: Record<string, Record<string, unknown>>; level?: number; structure?: DocumentStructure; trackUnits?: boolean; ownWords?: boolean; marks?: Record<string, unknown> }): string {
   const current = readFields(yaml)
   const next = editFields(yaml, (doc) => {
     if (current.verdandi !== 'document') doc.set('verdandi', 'document')
-    if (change.level !== undefined && change.level !== (current['section-level'] ?? DEFAULT_SECTION_LEVEL)) {
+    if (change.structure === 'whole') doc.set('structure', 'whole')
+    else if (change.structure === 'sections' && current.structure === 'whole') doc.delete('structure')
+    if (change.level && change.level !== (current['section-level'] ?? DEFAULT_SECTION_LEVEL)) {
       if (change.level === DEFAULT_SECTION_LEVEL) doc.delete('section-level')
       else doc.set('section-level', change.level)
     }
@@ -394,6 +467,24 @@ export function writeMainYaml(yaml: string | null, change: { layers?: readonly L
           doc.set('layers', node)
         }
       }
+    }
+    if (change.locked && !sameValue(change.locked, parseLocked(current['locked-layers']))) {
+      if (change.locked.length === 0) doc.delete('locked-layers')
+      else {
+        const node = doc.createNode(change.locked.map((name) => (name === 'output' ? 'text' : name)))
+        if (isSeq(node)) node.flow = true
+        doc.set('locked-layers', node)
+      }
+    }
+    for (const [key, on] of [[TRACK_UNITS_KEY, change.trackUnits], [OWN_WORDS_KEY, change.ownWords]] as const) {
+      if (on === undefined || on === (current[key] === true)) continue
+      if (on) doc.set(key, true)
+      else doc.delete(key)
+    }
+    if (change.marks) {
+      const written = markFields(current)
+      for (const key of Object.keys(written)) if (!(key in change.marks)) doc.delete(key)
+      for (const [key, value] of Object.entries(change.marks)) if (!sameValue(value, written[key])) doc.set(key, value)
     }
     if (change.fields) {
       const entries = Object.entries(change.fields).filter(([, value]) => Object.keys(value).length > 0)

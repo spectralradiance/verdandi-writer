@@ -15,13 +15,15 @@ interface ViewControlsProps {
   onUpdate: (name: string) => void
   onDelete: (name: string) => void
   onFilter: () => void
+  /** Whether the units' status and reading marks show; null for a document that has no units to track. */
+  units: { on: boolean; onToggle: () => void; whole: boolean; onArticle: () => void } | null
 }
 
 /**
  * The view controls in the document header: the saved views and filters. (Which
  * layer each section shows first is chosen from the tabs over the document.)
  */
-export function ViewControls({ view, onView, saved, activeName, onApply, onSaveAs, onUpdate, onDelete, onFilter }: ViewControlsProps) {
+export function ViewControls({ view, onView, saved, activeName, onApply, onSaveAs, onUpdate, onDelete, onFilter, units }: ViewControlsProps) {
   const filterEntries = Object.entries(view.filter)
   // The view chosen last, or else a saved view this one is the same as (after reopening the document).
   const active = saved?.find((item) => item.name === activeName) ?? saved?.find((item) => sameView(item, view)) ?? null
@@ -52,6 +54,19 @@ export function ViewControls({ view, onView, saved, activeName, onApply, onSaveA
   if (filterEntries.length) viewItems.push({ label: 'Clear the filter', onClick: () => onView((current) => ({ ...current, filter: {} })) })
   if (view.hidden.length) viewItems.push({ label: `Show hidden sections (${view.hidden.length})`, onClick: () => onView((current) => ({ ...current, hidden: [] })) })
   if (view.collapsed.length) viewItems.push({ label: 'Expand every section', onClick: () => onView((current) => ({ ...current, collapsed: [] })) })
+  if (units) {
+    viewItems.push('separator')
+    // An article is made one in a dialog, which says what that does; its marks are put away here.
+    if (!units.whole || units.on) viewItems.push({
+      label: units.whole ? 'Show the article’s mark' : 'Show unit marks',
+      checked: units.on,
+      title: units.whole
+        ? 'One status and one reading mark for the whole article. Kept in the main file’s frontmatter.'
+        : 'A status and a reading mark beside each unit: a section with no deeper section under it. Kept in the main file’s frontmatter.',
+      onClick: units.onToggle,
+    })
+    if (!units.on) viewItems.push({ label: 'Track as one article…', title: 'One status, and writing sessions on the whole text', onClick: units.onArticle })
+  }
 
   return (
     <DropdownMenu items={viewItems} trigger={(

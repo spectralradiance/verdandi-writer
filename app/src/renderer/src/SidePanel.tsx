@@ -2,14 +2,16 @@ import type { ReactNode } from 'react'
 
 import type { SidecarState } from '../../shared/ipc'
 import { SERVER_STATE_LABEL } from './AiServer'
-import { BookIcon, SparkleIcon } from './icons'
+import { AskIcon, BookIcon, LexiconIcon, SparkleIcon } from './icons'
 
-/** The panels on the right: dictionary and lexicon, and AI. */
-export type Drawer = 'words' | 'ai'
+/** The panels on the right: the dictionary, your saved words, AI, and questions to your notes. */
+export type Drawer = 'words' | 'lexicon' | 'ai' | 'notes'
 
 export const SIDE_TABS: { id: Drawer; label: string; shortcut: string; icon: () => ReactNode }[] = [
   { id: 'words', label: 'Words', shortcut: 'Ctrl+D', icon: BookIcon },
+  { id: 'lexicon', label: 'Lexicon', shortcut: 'Ctrl+Shift+D', icon: LexiconIcon },
   { id: 'ai', label: 'AI', shortcut: 'Ctrl+J', icon: SparkleIcon },
+  { id: 'notes', label: 'Ask', shortcut: 'Ctrl+Shift+A', icon: AskIcon },
 ]
 
 interface SidePanelProps {

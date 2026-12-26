@@ -69,7 +69,7 @@ export class AiBridge {
     const system = rendered.system
     const messages = [...(request.history ?? []), ...(request.continuation ?? rendered.messages)]
     const body = {
-      task: request.task === 'test' ? 'default' : request.task,
+      task: request.task === 'test' || request.task === 'title' ? 'default' : request.task === 'ask' ? 'lexical' : request.task,
       system,
       messages,
       max_tokens: request.maxTokens ?? 8192,

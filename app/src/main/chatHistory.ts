@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
-import { type ChatSummary, type SavedChat, summarize, validChatId } from '../shared/chat'
+import { type ChatSummary, type SavedChat, shortTitle, summarize, validChatId } from '../shared/chat'
 
 /**
  * The AI panel's chats, kept in <userData>/chats/: one <id>.json per chat plus
@@ -19,7 +19,8 @@ export class ChatHistory {
 
   /** Newest first. */
   async list(): Promise<ChatSummary[]> {
-    return (await this.index()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    // A chat listed before chats were named has its whole first message as its title.
+    return (await this.index()).map((chat) => (chat.name ? chat : { ...chat, title: shortTitle(chat.title) })).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   }
 
   async load(id: string): Promise<SavedChat | null> {
@@ -32,7 +33,7 @@ export class ChatHistory {
   }
 
   /** Saves the chat and returns its summary. A chat with no messages isn't kept. */
-  save(chat: Pick<SavedChat, 'id' | 'createdAt' | 'profileId' | 'turns' | 'transcript'>): Promise<ChatSummary | null> {
+  save(chat: Pick<SavedChat, 'id' | 'name' | 'createdAt' | 'profileId' | 'turns' | 'transcript'>): Promise<ChatSummary | null> {
     if (!validChatId(chat.id)) return Promise.reject(new Error('Invalid chat id.'))
     return this.serial(async () => {
       if (!chat.turns.some((turn) => turn.role === 'user')) return null

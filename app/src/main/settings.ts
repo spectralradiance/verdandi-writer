@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname } from 'node:path'
 
 import { type AiConfig, normalizeAiConfig } from '../shared/ai'
+import type { NotesFolder } from '../shared/notesAsk'
 import { normalizePreferences, type Preferences } from '../shared/preferences'
 
 export interface Settings {
@@ -17,6 +18,20 @@ export interface Settings {
   ollamaUrl: string
   /** Appearance and export defaults, from the Settings dialog. */
   preferences: Preferences
+  /** "Ask my notes": its folders, the files let in though they look sensitive, and its model (empty: the first found). */
+  notes: { folders: NotesFolder[]; allowed: string[]; model: string }
+}
+
+function parseNotes(raw: unknown): Settings['notes'] {
+  const value = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
+  const folders = (Array.isArray(value.folders) ? value.folders as Partial<NotesFolder>[] : [])
+    .filter((folder) => folder && typeof folder.path === 'string' && folder.path)
+    .map((folder) => ({ path: folder.path as string, on: folder.on !== false }))
+  return {
+    folders,
+    allowed: Array.isArray(value.allowed) ? value.allowed.filter((file): file is string => typeof file === 'string') : [],
+    model: typeof value.model === 'string' ? value.model : '',
+  }
 }
 
 export function parseSettings(raw: unknown): Settings {
@@ -33,6 +48,7 @@ export function parseSettings(raw: unknown): Settings {
     compatBaseUrl: optionalPath('compatBaseUrl') ?? '',
     ollamaUrl: optionalPath('ollamaUrl') ?? '',
     preferences: normalizePreferences(value.preferences),
+    notes: parseNotes(value.notes),
   }
 }
 

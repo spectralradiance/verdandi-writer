@@ -1,17 +1,19 @@
 import { type CSSProperties, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import { layerMaterial, moveSectionText, type SectionSummary, splitSections } from '../../shared/document'
+import { layerMaterial, type SectionSummary, splitSections } from '../../shared/document'
 import { folderName } from '../../shared/format'
 import type { MenuCommand, SidecarStatus, WorkspaceState } from '../../shared/ipc'
-import { finishedText, layerNamesOf } from '../../shared/layers'
+import { layerNamesOf } from '../../shared/layers'
 import { outlineMarkdown } from '../../shared/outline'
+import { dayOf, sameUnit, type UnitChange, unitFieldChange } from '../../shared/units'
 import { DEFAULT_PREFERENCES, type Preferences } from '../../shared/preferences'
 import { isWithin, samePath } from '../../shared/paths'
 import { DocumentPane, type DocumentInfo, type DocumentPaneHandle } from './DocumentPane'
 import { ExportDialog } from './ExportDialog'
 import { type AiWorkspace, AiPanel } from './AiPanel'
 import type { WordInContext } from './editor/MarkdownEditor'
-import { type Drawer, SidePanel } from './SidePanel'
+import { LexiconPanel, type LexiconRequest } from './LexiconPanel'
+import { type Drawer, SIDE_TABS, SidePanel } from './SidePanel'
 import { type LexicalQuery, LexicalPanel } from './LexicalPanel'
 import { readPref, writePref } from './prefs'
 import { StatsDialog } from './StatsDialog'
@@ -21,10 +23,13 @@ import { type ActivePane, errorMessage, type OpenTarget, parseTarget, sameTarget
 import { IconButton } from './Toolbar'
 import { ReadAloud } from './ReadAloud'
 import { type ReadingSource, selectionSource } from './readingSources'
+import { NotesPanel } from './NotesPanel'
 import { SearchPanel } from './SearchPanel'
 import { ResizeHandle } from './ResizeHandle'
 import { SettingsDialog, type SettingsPage } from './SettingsDialog'
 import { installTextMenu } from './textMenu'
+import { JotDialog } from './JotDialog'
+import { jotInto } from '../../shared/jot'
 import { OutlinePanel } from './OutlinePanel'
 import { useOutline } from './useOutline'
 import { type SidebarTab, WorkspaceTree } from './WorkspaceTree'
@@ -73,6 +78,12 @@ export function App() {
   const menuCommand = useRef<(command: MenuCommand) => void>(() => {})
   const [target, setTarget] = useState<OpenTarget | null>(() => parseTarget(readPref('openTarget')))
   const [live, setLive] = useState(() => readPref('live') !== 'false')
+  /** A writing session is at its Write step. */
+  const [quiet, setQuiet] = useState(false)
+  /** Whether the open document takes only the writer's own words; null when it can't say. */
+  const [ownWords, setOwnWords] = useState<boolean | null>(null)
+  /** The Jot dialog, with where it starts. */
+  const [jotting, setJotting] = useState<{ path: string | null; unit: string | null } | null>(null)
   const [focusMode, setFocusMode] = useState(false)
   /** Reading mode: the document fully rendered and not editable, without the section controls. */
   const [readingMode, setReadingMode] = useState(() => readPref('readingMode') === 'true')
@@ -83,7 +94,7 @@ export function App() {
   const [todayWords, setTodayWords] = useState<number | null>(null)
   const [drawer, setDrawer] = useState<Drawer | null>(() => {
     const stored = readPref('drawer')
-    return stored === 'words' || stored === 'ai' ? stored : null
+    return SIDE_TABS.find((tab) => tab.id === stored)?.id ?? null
   })
   // The export dialog, with the layers of the document it exports (null for a one-file document).
   const [exporting, setExporting] = useState<{ layers: string[] | null } | null>(null)
@@ -101,6 +112,8 @@ export function App() {
   const [searchFocus, setSearchFocus] = useState(0)
   // A line to jump to once the pane for this file is ready (after opening a search result).
   const pendingReveal = useRef<{ path: string; line: number } | null>(null)
+  /** The word the Lexicon tab was opened for, from the Words panel; null shows the whole list. */
+  const [lexiconRequest, setLexiconRequest] = useState<LexiconRequest | null>(null)
   const [lexicalQuery, setLexicalQuery] = useState<LexicalQuery | null>(null)
   const drawerRef = useRef(drawer)
   const panes = useRef(new Map<string, DocumentPaneHandle>())
@@ -363,7 +376,14 @@ export function App() {
     drawerRef.current = next
     writePref('drawer', next)
   }, [])
-  const toggleDrawer = useCallback((kind: Drawer) => showDrawer(drawerRef.current === kind ? null : kind), [showDrawer])
+  const selectDrawer = useCallback((kind: Drawer) => {
+    if (drawerRef.current !== kind) setLexiconRequest(null)
+    showDrawer(kind)
+  }, [showDrawer])
+  const toggleDrawer = useCallback((kind: Drawer) => (drawerRef.current === kind ? showDrawer(null) : selectDrawer(kind)), [showDrawer, selectDrawer])
+
+  /** Ctrl+Shift+J: keeps one line in the notes of any section, in any document. */
+  const jot = useCallback(() => setJotting({ path: target?.path ?? null, unit: target ? panes.current.get(target.path)?.workingUnit() ?? null : null }), [target])
 
   /** Ctrl+D: look up the word at the cursor (opening the panel), or toggle the panel when there is none. */
   const lookUpCurrentWord = useCallback(() => {
@@ -376,6 +396,9 @@ export function App() {
       toggleDrawer('words')
     }
   }, [active, showDrawer, toggleDrawer])
+
+  /** When the chat was last asked for (0 once it is open): brings up the AI panel's chat with the cursor in its message. */
+  const [chatRequest, setChatRequest] = useState(0)
 
   // Right-click on text: spelling suggestions, Open in dictionary, Cut, Copy, Paste (textMenu.ts).
   const openInDictionary = useEffectEvent((word: string, inEditor: boolean) => {
@@ -421,6 +444,10 @@ export function App() {
         event.preventDefault()
         event.stopPropagation()
         toggleLive()
+      } else if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'd') {
+        event.preventDefault()
+        event.stopPropagation()
+        toggleDrawer('lexicon')
       } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd') {
         event.preventDefault()
         event.stopPropagation()
@@ -442,10 +469,18 @@ export function App() {
           event.stopPropagation()
           pane.openFind()
         }
+      } else if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'j') {
+        event.preventDefault()
+        event.stopPropagation()
+        if (!document.querySelector('[role="dialog"]')) jot()
       } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'j') {
         event.preventDefault()
         event.stopPropagation()
         toggleDrawer('ai')
+      } else if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'a') {
+        event.preventDefault()
+        event.stopPropagation()
+        toggleDrawer('notes')
       } else if ((event.ctrlKey || event.metaKey) && event.key === ',') {
         event.preventDefault()
         event.stopPropagation()
@@ -477,7 +512,7 @@ export function App() {
     // Capture phase so these win over CodeMirror's own bindings (Ctrl+/ toggles comments there).
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [toggleLive, toggleFocus, toggleReading, readingMode, focusMode, lookUpCurrentWord, toggleDrawer, toggleLeft, active, target, readAloudHere])
+  }, [toggleLive, toggleFocus, toggleReading, readingMode, focusMode, lookUpCurrentWord, toggleDrawer, toggleLeft, active, target, readAloudHere, jot])
 
   // The menu bar's commands do what their shortcuts do.
   useLayoutEffect(() => {
@@ -498,10 +533,13 @@ export function App() {
         setSidebarTab('search')
         setSearchFocus((count) => count + 1)
       } else if (command === 'words') lookUpCurrentWord()
+      else if (command === 'lexicon') toggleDrawer('lexicon')
       else if (command === 'ai') toggleDrawer('ai')
+      else if (command === 'notes') toggleDrawer('notes')
       else if (command === 'toggleLive') toggleLive()
       else if (command === 'focus') toggleFocus()
       else if (command === 'reading') toggleReading()
+      else if (command === 'jot') jot()
     }
   })
 
@@ -555,24 +593,41 @@ export function App() {
     await open({ path: hit.path })
   }, [open])
 
-  /** Reorders a file's sections: in the open editor as one undoable edit, otherwise on disk. */
-  const moveSection = useCallback(async (file: string, from: number, to: number) => {
-    const handle = panes.current.get(file)
-    try {
-      if (handle) {
-        const moved = moveSectionText(handle.getText(), from, to, handle.layerNames())
-        if (moved !== null) handle.replaceAll(moved)
-        return
-      }
-      const document = await window.verdandi.files.read(file)
-      const moved = moveSectionText(document.text, from, to, layerNamesOf(document))
-      if (moved === null) return
-      const result = await window.verdandi.files.write({ path: file, text: moved, format: document.format, expectedMtimeMs: document.mtimeMs })
-      if (!result.ok) window.alert(`“${folderName(file)}” changed on disk; try again.`)
-    } catch (error) {
-      window.alert(errorMessage(error))
+  /** Marks changed on disk, one after another: each starts from the document as the last one left it. */
+  const unitQueue = useRef<Promise<void>>(Promise.resolve())
+  /** Changes a unit's mark: through the open editor, which has the document's latest save, otherwise on disk. */
+  const changeUnit = useCallback((file: string, id: string, change: UnitChange) => {
+    const pane = () => [...panes.current].find(([path]) => samePath(path, file))?.[1]
+    const open = pane()
+    if (open) {
+      open.changeUnit(id, change)
+      return
     }
+    unitQueue.current = unitQueue.current.then(async () => {
+      // It may have been opened while this waited.
+      const opened = pane()
+      if (opened) return opened.changeUnit(id, change)
+      try {
+        const document = await window.verdandi.files.read(file)
+        if (sameUnit(document.fields?.[id], change)) return
+        await window.verdandi.documents.setFields(file, id, unitFieldChange(change, dayOf(new Date())), document.mtimeMs)
+      } catch (error) {
+        window.alert(errorMessage(error))
+      }
+    })
   }, [])
+
+  /** Keeps a jotted line: through the open editor, which has the document's latest text, otherwise on disk. */
+  const keepJot = async (file: string, id: string, line: string) => {
+    const pane = [...panes.current].find(([path]) => samePath(path, file))?.[1]
+    if (pane) return pane.jot(id, line)
+    const document = await window.verdandi.files.read(file)
+    if (document.locked?.includes('notes')) throw new Error('its notes are locked')
+    const text = jotInto(document.text, id, line, layerNamesOf(document) ?? [])
+    if (text === null) throw new Error('that section isn’t in the document any more')
+    const result = await window.verdandi.files.write({ path: file, text, format: document.format, expectedMtimeMs: document.mtimeMs, ...(document.comments ? { comments: document.comments } : {}) })
+    if (!result.ok) throw new Error('the document changed on disk; try again')
+  }
 
   const addRoot = () => void window.verdandi.workspace.addRoot().then(setWorkspace)
   const removeRoot = (path: string) => void window.verdandi.workspace.removeRoot(path).then(setWorkspace)
@@ -588,7 +643,7 @@ export function App() {
     return { folder: refFor('folder'), actions: refFor('actions'), status: refFor('status') }
   }, [])
   /** Focus mode and reading mode show the document alone, without the sidebar or the right panel. */
-  const bare = focusMode || readingMode
+  const bare = focusMode || readingMode || quiet
   const shownDrawer = bare ? null : drawer
   /** The sidebar and right panel toggles, in the title bar; none in focus or reading mode. */
   const paneToggles = bare ? null : {
@@ -606,12 +661,12 @@ export function App() {
     readActive: () => {
       const handle = active ? panes.current.get(active.path) : undefined
       if (!active || !handle) return null
-      // Layer blocks are the writer's scaffolding, and section markers the app's; neither is text to analyze.
+      const place = handle.place()
       return {
-        text: finishedText(handle.getText(), handle.layerNames()),
+        place,
         selection: handle.getSelection(),
         document: documentTitle,
-        section: handle.currentSection()?.title ?? '',
+        section: place?.title ?? '',
       }
     },
     readSection: async () => {
@@ -621,7 +676,9 @@ export function App() {
       if (!active || !handle || !current) return null
       const layers = handle.layerNames()
       const prefaceSection = splitSections(handle.getText(), layers).find((candidate) => candidate.title === null)
-      const preface = prefaceSection ? layerMaterial(prefaceSection, layers) : ''
+      // A layer that is a text of its own is kept there too, but isn't notes on the document.
+      const apart = handle.wholeLayers()
+      const preface = prefaceSection ? layerMaterial(prefaceSection, layers?.filter((layer) => !apart.includes(layer))) : ''
       return {
         document: documentTitle,
         section: current.title ?? documentTitle,
@@ -633,7 +690,8 @@ export function App() {
     },
     currentWord: () => (active ? panes.current.get(active.path)?.currentWord() ?? null : null),
     suggestOutput: (target, text, label) => panes.current.get(target.path)?.propose(text, label, target.index) ?? null,
-    replaceWord: (word) => (active ? panes.current.get(active.path)?.replaceWord(word) ?? false : false),
+    ownWords: ownWords === null || !target ? null : { on: ownWords, set: (on) => panes.current.get(target.path)?.setOwnWords(on) },
+    replaceWord: (word) => (active && !(ownWords && target && samePath(active.path, target.path)) ? panes.current.get(active.path)?.replaceWord(word) ?? false : false),
     outline: outline && outline.sections.some((section) => section.title !== null)
       ? { title: outline.title, sections: outline.sections.length, markdown: () => outlineMarkdown(outline.title, outline.sections) }
       : null,
@@ -678,8 +736,7 @@ export function App() {
           open={(next) => void open(next)}
           renameFolder={renameFolder}
           renameFile={renameFile}
-          openAt={(path, line) => void openAt({ path, line })}
-          moveSection={moveSection}
+          changeUnit={changeUnit}
           deleteFile={deleteFile}
           deleteFolder={deleteFolder}
           reveal={reveal}
@@ -692,7 +749,8 @@ export function App() {
               onResize={resizeLeft} onReset={() => resizeLeft(LEFT_WIDTH.initial)} />
           )}
           outline={(
-            <OutlinePanel outline={outline} onReveal={(path, line) => void openAt({ path, line })} />
+            <OutlinePanel outline={outline} onReveal={(path, line) => void openAt({ path, line })}
+              onUnit={changeUnit} />
           )}
           search={(
             <SearchPanel
@@ -735,12 +793,25 @@ export function App() {
             onInfo={(next) => callbacks.onInfo(target.path, next)}
             onSections={(list) => callbacks.onSections(target.path, list)}
             onDirtyChange={(dirty) => callbacks.onDirtyChange(target.path, dirty)}
+            onQuiet={setQuiet}
+            onOwnWords={setOwnWords}
             onFocus={() => setActive({ path: target.path })}
             onSelectWord={(word) => callbacks.onSelectWord(target.path, word)}
             onClose={() => changeTarget(null)}
             keepAsFile={keptFiles.has(target.path.toLowerCase())}
             onConverted={onConverted}
             readingAloud={reading?.path === target.path}
+            onAskAi={bare ? undefined : () => {
+              writePref('aiView', 'chat')
+              showDrawer('ai')
+              setChatRequest(Date.now())
+            }}
+            onDictionary={bare ? undefined : (word) => {
+              // A single word goes with its sentence.
+              const found = panes.current.get(target.path)?.currentWord()
+              setLexicalQuery({ word, context: found?.word === word ? found.context : '', source: target.path })
+              showDrawer('words')
+            }}
             onReadAloud={(source) => setReading(source ? { source, path: target.path, started: Date.now() } : null)}
           />
         )}
@@ -755,7 +826,7 @@ export function App() {
       {!bare && (
         <SidePanel
           open={shownDrawer}
-          onSelect={showDrawer}
+          onSelect={selectDrawer}
           resizer={(
             <ResizeHandle edge="left" width={rightWidth} min={RIGHT_WIDTH.min} max={RIGHT_WIDTH.max} cssVariable="--right-pane"
               onResize={resizeRight} onReset={() => resizeRight(RIGHT_WIDTH.initial)} />
@@ -767,21 +838,38 @@ export function App() {
               query={lexicalQuery}
               onLookup={(word) => setLexicalQuery((current) => ({ word, context: '', source: current?.source ?? null }))}
               onReplace={(word) => (active ? panes.current.get(active.path)?.replaceWord(word) ?? false : false)}
+              onSave={(request) => {
+                setLexiconRequest(request)
+                showDrawer('lexicon')
+              }}
+            />
+          )}
+          {shownDrawer === 'lexicon' && (
+            <LexiconPanel
+              request={lexiconRequest}
+              onLookup={(word) => {
+                setLexicalQuery({ word, context: '', source: null })
+                showDrawer('words')
+              }}
             />
           )}
           {shownDrawer === 'ai' && (
             <AiPanel
+              chatRequest={chatRequest}
+              onChatOpened={() => setChatRequest(0)}
               onReadAloud={(source) => setReading({ source, path: null, started: Date.now() })}
               workspace={aiWorkspace}
               status={status}
               onOpenSettings={(page) => setSettingsPage(page)}
             />
           )}
+          {shownDrawer === 'notes' && <NotesPanel roots={workspace.roots} onOpen={(hit) => void openAt(hit)} />}
         </SidePanel>
       )}
       {exporting && exportTarget && (
         <ExportDialog folder={exportTarget.path} title={exportTarget.title} layers={exporting.layers} flush={flushAll} onClose={() => setExporting(null)} />
       )}
+      {jotting && <JotDialog roots={workspace.roots} path={jotting.path} unit={jotting.unit} onJot={keepJot} onClose={() => setJotting(null)} />}
       {showStats && target && (
         <StatsDialog
           path={target.path}

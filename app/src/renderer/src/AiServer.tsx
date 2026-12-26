@@ -11,16 +11,15 @@ export const SERVER_STATE_LABEL: Record<SidecarState, string> = {
   stopped: 'AI server stopped',
 }
 
-/** One line for the AI panel: the server's state, and a way to its settings tab. */
+/** The server's state for the AI panel's footer (more in its tooltip), and a way to its settings tab. */
 export function AiServerLine({ status, onOpen }: { status: SidecarStatus | null; onOpen: () => void }) {
   const state = status?.state ?? 'starting'
   const ollama = status?.health?.providers.find((provider) => provider.id === 'ollama')
   const note = state !== 'online' ? status?.error ?? '' : ollama?.configured ? 'Ollama running' : 'cloud only (Ollama not running)'
   return (
-    <button type="button" className="ai-server-line" onClick={onOpen} title="AI server, GPU and provider settings">
+    <button type="button" className="ai-server-line" onClick={onOpen} title={`${note ? `${note} · ` : ''}Click for server, GPU and provider settings`}>
       <span className={`dot dot-${state}`} aria-hidden="true" />
       <span>{SERVER_STATE_LABEL[state]}</span>
-      {note && <span className="ai-server-note">· {note}</span>}
     </button>
   )
 }

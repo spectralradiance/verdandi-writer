@@ -19,6 +19,12 @@ export function layerText(section: DocSection, layer: string, names: LayerNames)
   return names ? (section.layers[layer] ?? '') : section.notes
 }
 
+/** Whether a layer is one text rather than each section's: all it has is before the first section. */
+export function isOneText(sections: readonly DocSection[], layer: string, names: LayerNames): boolean {
+  const has = (section: DocSection) => layerText(section, layer, names).trim() !== ''
+  return sections.some((section) => section.title === null && has(section)) && !sections.some((section) => section.title !== null && has(section))
+}
+
 function layerWords(section: DocSection, layer: string, names: LayerNames): number {
   if (layer === 'output') return section.outputWords
   return names ? (section.layerWords[layer] ?? 0) : section.notesWords
@@ -56,9 +62,11 @@ const paragraphsIn = (text: string) => text.split(/\n\s*\n/).filter((block) => /
 /** The counts of one layer of a document, as a whole and per section. */
 export function layerOverview(text: string, names: LayerNames, layer: string): LayerOverview {
   const rows: LayerSectionCount[] = []
-  for (const section of splitSections(text, names)) {
+  const sections = splitSections(text, names)
+  const one = layer !== 'output' && isOneText(sections, layer, names)
+  for (const section of sections) {
     const content = layerText(section, layer, names)
-    if (section.title === null && !content.trim()) continue
+    if (section.title === null ? !content.trim() : one) continue
     rows.push({ title: section.title, line: section.line, words: layerWords(section, layer, names), characters: content.length, paragraphs: paragraphsIn(content) })
   }
   const titled = rows.filter((row) => row.title !== null)
@@ -80,8 +88,11 @@ export function layerOverview(text: string, names: LayerNames, layer: string): L
 
 /** Every layer's words per section, for comparing layers (drafts, say) side by side. */
 export function layerTable(text: string, names: LayerNames, layers: readonly string[]): { title: string; line: number; words: Record<string, number> }[] {
-  return splitSections(text, names).filter((section) => section.title !== null).map((section) => ({
-    title: section.title!,
+  const sections = splitSections(text, names)
+  // A layer that is one text has a row for it.
+  const one = layers.filter((layer) => layer !== 'output' && isOneText(sections, layer, names))
+  return sections.filter((section) => section.title !== null || one.length > 0).map((section) => ({
+    title: section.title ?? 'Not in a section',
     line: section.line,
     words: Object.fromEntries(layers.map((layer) => [layer, layerWords(section, layer, names)])),
   }))
@@ -92,14 +103,16 @@ export function layerTable(text: string, names: LayerNames, layers: readonly str
  * keeps is of the text alone): each section, and the whole layer.
  */
 export function layerStyleReport(text: string, names: LayerNames, layer: string): StyleReport {
-  const sections = splitSections(text, names).filter((section) => section.title !== null)
+  const all = splitSections(text, names)
+  const sections = all.filter((section) => section.title !== null)
+  const measured = isOneText(all, layer, names) ? all : sections
   const measure = (key: string, title: string, line: number, content: string): SectionStyle => {
     const metrics = analyzeStyle(content)
     return { key, title, line, measured: metrics.words >= MIN_WORDS, metrics, history: [] }
   }
   return {
     sections: sections.map((section, index) => measure(`${index}:${section.title}`, section.title!, section.line, layerText(section, layer, names))),
-    document: measure('*', 'Whole document', 1, sections.map((section) => layerText(section, layer, names)).filter((content) => content.trim()).join('\n\n')),
+    document: measure('*', 'Whole document', 1, measured.map((section) => layerText(section, layer, names)).filter((content) => content.trim()).join('\n\n')),
   }
 }
 

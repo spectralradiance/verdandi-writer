@@ -4,12 +4,14 @@
 
 import { sentenceRanges } from '@norn-apps/speech'
 
-import { speechSegments } from '../../shared/speech'
+import { CELL_PAUSE, ROW_PAUSE, speakableText, speechSegments } from '../../shared/speech'
 import type { MarkdownEditorHandle } from './editor/MarkdownEditor'
 
 /** A piece to say. Each source adds what it needs to find the words again. */
 export interface Piece {
   text: string
+  /** Quiet to leave after it, in milliseconds at normal speed. */
+  pause?: number
 }
 
 export interface ReadingSource {
@@ -50,6 +52,32 @@ export function editorSource(editor: { readonly current: MarkdownEditorHandle | 
       const section = piece as SectionPiece | null
       editor.current?.markSpeechIn?.(section ? { id: section.row, kind: section.kind } : null, section ? { from: section.start, to: section.end } : null)
     },
+  }
+}
+
+/** Only the selected text of a document, whole sentences or not; reading it again reads the same place. */
+export function selectedTextSource(editor: { readonly current: MarkdownEditorHandle | null }): ReadingSource {
+  const { show } = editorSource(editor)
+  const selected = editor.current?.speechRows?.(null)
+  return {
+    gather(resume) {
+      const start = selected?.start
+      if (!selected || !start?.end) return { pieces: [], index: 0 }
+      const { offset, end } = start
+      // As the text is now.
+      const source = editor.current?.speechRows?.({ id: start.id, kind: selected.kind, offset })
+      const text = source?.rows.find((row) => row.id === start.id)?.text ?? ''
+      const said = speakableText(text)
+      const pieces: SectionPiece[] = speechSegments(start.id, text).flatMap((segment) => {
+        const piece = { from: Math.max(segment.start, offset), to: Math.min(segment.end, end) }
+        const words = said.slice(piece.from, piece.to).replace(/\s+/g, ' ').trim()
+        return piece.from < piece.to && /[\p{L}\p{N}]/u.test(words)
+          ? [{ row: start.id, kind: selected.kind, start: piece.from, end: piece.to, text: words, pause: segment.pause }] : []
+      })
+      const from = resume as SectionPiece | null
+      return { pieces, index: from ? Math.max(0, pieces.findIndex((piece) => piece.end > from.start)) : 0 }
+    },
+    show,
   }
 }
 
@@ -133,7 +161,11 @@ export function domSource(root: Element, from: { node: Node; offset: number } | 
       blocks = blocksIn(root)
       const pieces: DomPiece[] = blocks.flatMap((block, index) => {
         const text = block.textContent ?? ''
-        return sentenceRanges(text).map(([start, end]) => ({ block: index, start, end, text: text.slice(start, end).replace(/\s+/g, ' ').trim() }))
+        const cell = block.closest('td, th')
+        const pause = cell ? (cell.nextElementSibling ? CELL_PAUSE : ROW_PAUSE) : undefined
+        return sentenceRanges(text).map(([start, end], at, all) => ({
+          block: index, start, end, text: text.slice(start, end).replace(/\s+/g, ' ').trim(), ...(at === all.length - 1 && pause ? { pause } : {}),
+        }))
       }).filter((piece) => /[\p{L}\p{N}]/u.test(piece.text))
       const previous = resume as DomPiece | null
       const place = previous ? { block: previous.block, offset: previous.start } : from ? placeOf(blocks, from.node, from.offset) : null

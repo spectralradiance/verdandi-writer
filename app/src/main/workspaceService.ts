@@ -7,9 +7,12 @@ import { listDirectory } from './fileService'
 /** A folder's subfolders and text files, for the sidebar. */
 export async function readFolder(folder: string): Promise<FolderListing> {
   const entries = await listDirectory(folder)
+  const articles = Object.fromEntries(entries.flatMap((entry) => (entry.article ? [[entry.name, entry.article]] : [])))
   return {
     folders: entries.filter((entry) => entry.kind === 'dir').map((entry) => entry.name),
     files: entries.filter((entry) => entry.kind !== 'dir').map((entry) => entry.name),
+    documents: entries.filter((entry) => entry.kind === 'document').map((entry) => entry.name),
+    ...(Object.keys(articles).length > 0 ? { articles } : {}),
   }
 }
 

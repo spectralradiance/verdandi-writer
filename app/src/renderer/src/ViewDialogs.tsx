@@ -1,4 +1,4 @@
-import { Eye, EyeOff, Info, Trash2, X } from 'lucide-react'
+import { Eye, EyeOff, Info, Link2, Lock, LockOpen, Trash2, Unlink2, X } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 
 import { type FieldChange, fieldText, isOwnField, type Layer, type LayerChange, type LayerKind, layerNameError, parseFieldText } from '../../shared/layers'
@@ -97,10 +97,58 @@ export function FilterDialog({ fields, filter, onApply, onClose }: {
   )
 }
 
+/** Makes a document one article: says what that changes, and offers to lock its draft. */
+export function ArticleDialog({ name, whole, draft, busy, error, onStart, onClose }: {
+  name: string
+  /** Each layer is already a text of its own. */
+  whole: boolean
+  /** The draft, and whether it is locked; null without one. */
+  draft: { name: string; locked: boolean } | null
+  busy: boolean
+  error: string | null
+  onStart: (lock: string | null) => void
+  onClose: () => void
+}) {
+  const [lock, setLock] = useState(false)
+  return (
+    <Modal label="Track as one article" className="view-dialog" onClose={onClose}>
+      <Header title="Track as one article" onClose={onClose} />
+      <form onSubmit={(event) => {
+        event.preventDefault()
+        onStart(lock && draft && !draft.locked ? draft.name : null)
+      }}>
+        <div className="settings-body">
+          <div className="settings-section article-dialog">
+            <p>“{name}” gets one status and one reading mark, and a writing session takes in all of it: read the draft, write, then compare the two.</p>
+            {!whole && <p>Your text and its draft won’t be matched by heading any more, so your headings can differ. No words change, and you can go back with <strong>Sections</strong> in the Layers dialog.</p>}
+            {draft === null && <p>It has no draft layer, so there will be nothing to read or compare until you add one.</p>}
+            {draft && !draft.locked && (
+              <label className="article-lock">
+                <input type="checkbox" checked={lock} onChange={(event) => setLock(event.target.checked)} />
+                <span>Lock the draft too, so it can be read and copied but not changed</span>
+              </label>
+            )}
+            {error && <p className="lexical-message" role="alert">{error}</p>}
+          </div>
+        </div>
+        <footer className="modal-footer">
+          <button type="button" onClick={onClose}>Cancel</button>
+          <button type="submit" className="primary" disabled={busy}>Track it</button>
+        </footer>
+      </form>
+    </Modal>
+  )
+}
+
 const KINDS: { kind: LayerKind; label: string }[] = [
   { kind: 'prose', label: 'Prose' },
   { kind: 'list', label: 'List' },
   { kind: 'gallery', label: 'Gallery' },
+]
+
+const STRUCTURES: { structure: 'whole' | 'sections'; label: string; info: string }[] = [
+  { structure: 'whole', label: 'Whole', info: 'Each layer is a text of its own, with its own headings. For articles, where a draft and the finished text differ.' },
+  { structure: 'sections', label: 'Sections', info: 'Layers have the text’s sections, matched by heading. For books and long work. Any one layer can be unlinked below.' },
 ]
 
 /** The columns of the layers table: a title, and what it means in a tooltip on its info icon. */
@@ -110,7 +158,9 @@ const LAYER_COLUMNS: { title: string; info: string }[] = [
     info: 'Every section has the same layers. In the files each is a callout, such as > [!notes]; an empty one is not written. Rename a layer here and press Enter.',
   },
   { title: 'Kind', info: 'Prose is paragraphs. List is an outline of points, read as one outline of the document when it comes first. Gallery is images.' },
+  { title: 'Linked', info: 'A linked layer has the text’s sections, matched by heading. Unlink it to make it an independent text with its own headings, such as a draft that differs. No words change, and you can link it again.' },
   { title: 'Shown', info: 'Whether the layer has a tab, over the document and beside an open section, in this view. Hiding a layer keeps what is written in it.' },
+  { title: 'Lock', info: 'A locked layer can be read, searched and copied, but not edited or deleted. It is kept with the document. Sections can still be moved and renamed.' },
 ]
 
 /** A column's title, with its meaning on hover. */
@@ -123,7 +173,7 @@ function ColumnTitle({ title, info }: { title: string; info: string }) {
   )
 }
 
-/** An icon that is on or off (shown). */
+/** An icon that is on or off (shown, locked). */
 function IconToggle({ on, onChange, disabled, label, title, icon, offIcon }: {
   on: boolean
   onChange: (on: boolean) => void
@@ -145,8 +195,14 @@ function IconToggle({ on, onChange, disabled, label, title, icon, offIcon }: {
  * which ones this view shows. Each change to a layer is made at once: renaming or
  * deleting a layer renames or trashes its file.
  */
-export function LayersDialog({ layers, view, onViewChange, busy, error, onChange, onClose }: {
+export function LayersDialog({ layers, structure, onStructure, locked, onLock, view, onViewChange, busy, error, onChange, onClose }: {
   layers: readonly Layer[]
+  /** Whether the layers share sections, or each is a text of its own. */
+  structure: 'whole' | 'sections'
+  onStructure: (structure: 'whole' | 'sections') => void
+  /** The layers that can't be edited (`output` is the text). */
+  locked: readonly string[]
+  onLock: (layer: string, locked: boolean) => void
   /** The view in use, for which layers show. */
   view: DocumentView
   onViewChange: (change: (view: DocumentView) => DocumentView) => void
@@ -173,11 +229,42 @@ export function LayersDialog({ layers, view, onViewChange, busy, error, onChange
         onChange={(on) => onViewChange((current) => setLayerShown(current, kind, on))} />
     )
   }
+  const lockToggle = (kind: string, name: string) => {
+    const on = locked.includes(kind)
+    const lower = name.toLowerCase()
+    return (
+      <IconToggle on={on} disabled={busy} icon={<Lock size={15} aria-hidden="true" />} offIcon={<LockOpen size={15} aria-hidden="true" />}
+        label={`Lock the ${lower}`}
+        title={on ? `Locked · click to let the ${lower} be edited` : `Unlocked · click to keep the ${lower} from being edited`}
+        onChange={(next) => onLock(kind, next)} />
+    )
+  }
+  const linkToggle = (layer: Layer) => {
+    const whole = structure === 'whole'
+    const on = !whole && !layer.whole
+    return (
+      <IconToggle on={on} disabled={busy || whole} icon={<Link2 size={15} aria-hidden="true" />} offIcon={<Unlink2 size={15} aria-hidden="true" />}
+        label={`Link the ${layer.name} to the text’s sections`}
+        title={whole
+          ? 'In a whole document every layer is a text of its own'
+          : on ? `Linked to the text’s sections · click to make the ${layer.name} a text of its own` : `A text of its own · click to match the ${layer.name} to the text’s sections by heading`}
+        onChange={(next) => onChange({ change: layer.name, whole: !next }, next ? `The ${layer.name} layer is linked to the text’s sections` : `The ${layer.name} layer is now a text of its own, with its own headings`)} />
+    )
+  }
   return (
     <Modal label="Layers" className="view-dialog layers-dialog" onClose={onClose}>
       <Header title="Layers" onClose={onClose} />
       <div className="settings-body">
         <div className="settings-section">
+          <fieldset className="layers-structure" disabled={busy}>
+            <legend>Document type</legend>
+            {STRUCTURES.map((option) => (
+              <label key={option.structure}>
+                <input type="radio" name="document-structure" checked={structure === option.structure} onChange={() => onStructure(option.structure)} />
+                <span><strong>{option.label}</strong> {option.info}</span>
+              </label>
+            ))}
+          </fieldset>
           <div className="layers-table" role="table" aria-label="Layers">
             <div className="layers-row layers-head" role="row">
               {LAYER_COLUMNS.map((column) => <ColumnTitle key={column.title} {...column} />)}
@@ -186,7 +273,9 @@ export function LayersDialog({ layers, view, onViewChange, busy, error, onChange
             <div className="layers-row layers-row-fixed" role="row">
               <span className="layers-name" role="cell" title="The section’s own text: always there, and not a callout">Text</span>
               <span className="layers-fixed" role="cell">Prose</span>
+              <span role="cell" />
               <span role="cell">{shownToggle('output', 'Text')}</span>
+              <span role="cell">{lockToggle('output', 'Text')}</span>
               <span role="cell" />
             </div>
             {layers.map((layer) => {
@@ -212,9 +301,12 @@ export function LayersDialog({ layers, view, onViewChange, busy, error, onChange
                       {KINDS.map((option) => <option key={option.kind} value={option.kind}>{option.label}</option>)}
                     </select>
                   </span>
+                  <span role="cell">{linkToggle(layer)}</span>
                   <span role="cell">{shownToggle(layer.name, layer.name)}</span>
+                  <span role="cell">{lockToggle(layer.name, layer.name)}</span>
                   <span role="cell">
-                    <button type="button" className="icon-button" disabled={busy} aria-label={`Delete the ${layer.name} layer`} title="Delete this layer…"
+                    <button type="button" className="icon-button" disabled={busy || locked.includes(layer.name)} aria-label={`Delete the ${layer.name} layer`}
+                      title={locked.includes(layer.name) ? 'Unlock this layer to delete it' : 'Delete this layer…'}
                       onClick={() => onChange({ remove: layer.name }, `Deleted the ${layer.name} layer`)}>
                       <Trash2 size={13} aria-hidden="true" />
                     </button>

@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 
-import type { AiEvent, AiTask } from '../../shared/ai'
+import type { AiEvent, AiRunRequest } from '../../shared/ai'
 import { errorMessage } from './target'
 
 /** One AI run as a view shows it: its streamed text, where it ran, and how it ended. */
 export interface AiRunView {
   id: string
-  task: AiTask
+  task: AiRunRequest['task']
   status: 'running' | 'done' | 'error' | 'cancelled'
   text: string
   /** Provider · model, once the run has started (with "fallback" when the first choice failed). */
@@ -59,7 +59,7 @@ export function useAiRun() {
     }
   }, [])
 
-  const start = async (task: AiTask, variables: Record<string, string>) => {
+  const start = async (task: AiRunRequest['task'], variables: Record<string, string>) => {
     if (current.current) void window.verdandi.ai.cancel(current.current)
     try {
       const id = await window.verdandi.ai.run({ task, variables })

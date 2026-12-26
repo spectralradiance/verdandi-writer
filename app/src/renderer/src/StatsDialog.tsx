@@ -183,7 +183,7 @@ export function StatsDialog({ path, title, text, layerNames, focusLayer, outline
                   <tr key={`${row.line}:${row.title}`}>
                     <td>
                       {row.title === null
-                        ? <span className="lexical-hint">Before the first section</span>
+                        ? <span className="lexical-hint">{overview.sections === 0 ? 'The whole text' : 'Before the first section'}</span>
                         : <button type="button" className="link-button" onClick={() => onOpenSection(row.line)}>{row.title}</button>}
                     </td>
                     <td>{row.words ? row.words.toLocaleString() : <span className="lexical-hint">none yet</span>}</td>

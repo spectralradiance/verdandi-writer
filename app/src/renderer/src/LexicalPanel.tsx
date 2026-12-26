@@ -1,11 +1,12 @@
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { parseEtymology } from '../../shared/etymology'
+import { parseWordQuestion } from '../../shared/wordQuestion'
 import type { DictionaryDownload, DictionaryEntry, DictionarySearchResult, DictionaryStatus, LexiconEntry } from '../../shared/ipc'
 import { readPref, writePref } from './prefs'
-import { LexiconForm } from './LexiconForm'
-import { LexiconPage } from './LexiconPage'
+import type { LexiconRequest } from './LexiconPanel'
 import { errorMessage } from './target'
+import { EXAMPLE_QUESTIONS, WordAnswer, WordChips } from './WordAnswer'
 import { ArrowLeft, BookMarked } from 'lucide-react'
 
 export interface LexicalQuery {
@@ -15,13 +16,12 @@ export interface LexicalQuery {
   source: string | null
 }
 
-type Part = 'define' | 'etymology' | 'thesaurus' | 'lexicon' | 'external'
+type Part = 'define' | 'etymology' | 'thesaurus' | 'external'
 
 const PARTS: { id: Part; label: string }[] = [
   { id: 'define', label: 'Define' },
   { id: 'etymology', label: 'Etymology' },
   { id: 'thesaurus', label: 'Thesaurus' },
-  { id: 'lexicon', label: 'Lexicon' },
   { id: 'external', label: 'Web' },
 ]
 
@@ -84,35 +84,38 @@ interface LexicalPanelProps {
   onLookup: (word: string) => void
   /** Replaces the current word in the active editor; false if there is none. */
   onReplace: (word: string) => boolean
+  /** Opens a word in the Lexicon tab, to save it or edit what was saved. */
+  onSave: (request: LexiconRequest) => void
 }
 
-export function LexicalPanel({ query, onLookup, onReplace }: LexicalPanelProps) {
+export function LexicalPanel({ query, onLookup, onReplace, onSave }: LexicalPanelProps) {
   // The part chosen last: a new word opens there.
-  const [current, setCurrent] = useState<Part>(() => (readPref('lexicalTab') as Part | null) ?? 'define')
+  const [current, setCurrent] = useState<Part>(() => PARTS.find((part) => part.id === readPref('lexicalTab'))?.id ?? 'define')
   const chosen = useRef<Part>(current)
   const [status, setStatus] = useState<DictionaryStatus | null>(null)
   const [entries, setEntries] = useState<DictionaryEntry[] | null>(null)
+  /** The word `entries` belong to: the last one's stay up while the next is looked up. */
+  const [entriesFor, setEntriesFor] = useState<string | null>(null)
   const [lookupError, setLookupError] = useState<string | null>(null)
   const [lexicon, setLexicon] = useState<LexiconEntry[]>([])
   const [history, setHistory] = useState<string[]>([])
-  const [browsing, setBrowsing] = useState(false)
   const body = useRef<HTMLDivElement>(null)
   const word = query?.word ?? null
-
-  const refreshLexicon = useCallback(() => window.verdandi.lexicon.list().then(setLexicon, () => setLexicon([])), [])
+  const question = useMemo(() => word !== null && parseWordQuestion(word) !== null, [word])
 
   useEffect(() => {
     void window.verdandi.dictionary.status().then(setStatus)
-    void refreshLexicon()
-  }, [refreshLexicon])
+    void window.verdandi.lexicon.list().then(setLexicon, () => {})
+  }, [])
 
   useEffect(() => {
-    if (!word || !status?.available) return
+    if (!word || question || !status?.available) return
     let active = true
     window.verdandi.dictionary.lookup(word).then(
       (result) => {
         if (!active) return
         setEntries(result)
+        setEntriesFor(word)
         setLookupError(null)
       },
       (error: unknown) => {
@@ -124,7 +127,7 @@ export function LexicalPanel({ query, onLookup, onReplace }: LexicalPanelProps) 
     return () => {
       active = false
     }
-  }, [word, status])
+  }, [word, question, status])
 
   const partTop = (part: Part) => {
     const container = body.current
@@ -178,24 +181,30 @@ export function LexicalPanel({ query, onLookup, onReplace }: LexicalPanelProps) 
     () => (word ? lexicon.find((entry) => entry.word.toLocaleLowerCase() === word.toLocaleLowerCase()) ?? null : null),
     [lexicon, word],
   )
+  // A phrase with no entry may still be a question, for the AI.
+  const asking = word !== null && status !== null && (question || (/\s/.test(word) && entriesFor === word && entries?.length === 0))
   const ready = word !== null && status?.available === true && entries !== null
+
+  const save = query && (
+    <button type="button" className="lexical-save" aria-pressed={saved !== null} title={saved ? saved.definition || 'Open it in the Lexicon tab' : 'Save it to your lexicon'}
+      onClick={() => onSave({ word: saved?.word ?? (entriesFor === word ? entries?.[0]?.word : null) ?? query.word, context: query.context, source: query.source })}>
+      <BookMarked size={12} aria-hidden="true" /> {saved ? `In your lexicon${saved.tags.length ? ` · ${saved.tags.join(', ')}` : ''}` : 'Save word'}
+    </button>
+  )
 
   return (
     <div className="lexical-panel" aria-label="Words">
       <header className="lexical-header">
         <button type="button" className="icon-button" onClick={back} disabled={history.length === 0} title="Back" aria-label="Back"><ArrowLeft size={14} aria-hidden="true" /></button>
         <SearchBox word={word} onLookup={lookUp} enabled={status?.available ?? false} />
-        <button type="button" className="icon-button" onClick={() => setBrowsing(true)} title="Saved words: browse, search and add" aria-label="Saved words">
-          <BookMarked size={14} aria-hidden="true" />
-        </button>
       </header>
-      <nav className="lexical-tabs" aria-label="Parts">
+      {!asking && <nav className="lexical-tabs" aria-label="Parts">
         {PARTS.map((part) => (
           <button key={part.id} type="button" aria-current={current === part.id ? 'true' : undefined} onClick={() => choose(part.id)}>
             {part.label}
           </button>
         ))}
-      </nav>
+      </nav>}
 
       <div className="lexical-body lexical-column" ref={body} onScroll={onScroll}>
         {status && !status.available && (
@@ -205,11 +214,20 @@ export function LexicalPanel({ query, onLookup, onReplace }: LexicalPanelProps) 
             <button type="button" className="link-button" onClick={() => void window.verdandi.dictionary.choose().then(setStatus)}>or choose an existing wiktionary.db…</button>
           </div>
         )}
-        {!word && status?.available && <p className="lexical-message">Select a word, or press Ctrl+D with the cursor on one.</p>}
-        {lookupError && <p className="lexical-message status-error">{lookupError}</p>}
+        {!word && status?.available && (
+          <div className="lexical-message">
+            <p>Select a word, or press Ctrl+D with the cursor on one. You can also ask:</p>
+            <ul className="lexical-links">
+              {EXAMPLE_QUESTIONS.map((example) => <li key={example}><button type="button" className="link-button" onClick={() => lookUp(example)}>{example}</button></li>)}
+            </ul>
+          </div>
+        )}
+        {asking && <WordAnswer key={word} question={word} available={status.available} onLookup={lookUp} onReplace={onReplace} />}
+        {!asking && lookupError && <p className="lexical-message status-error">{lookupError}</p>}
 
+        {!asking && <>
         <section data-part="define" className="lexical-part">
-          {ready ? <DefineTab word={word} entries={entries} saved={saved} /> : <PartTitle>Define</PartTitle>}
+          {ready ? <DefineTab word={word} entries={entries} save={save} /> : <><PartTitle>Define</PartTitle>{save}</>}
         </section>
         <section data-part="etymology" className="lexical-part">
           <PartTitle>Etymology</PartTitle>
@@ -218,10 +236,6 @@ export function LexicalPanel({ query, onLookup, onReplace }: LexicalPanelProps) 
         <section data-part="thesaurus" className="lexical-part">
           <PartTitle>Thesaurus</PartTitle>
           {ready && <ThesaurusTab entries={entries} saved={saved} onLookup={lookUp} onReplace={onReplace} />}
-        </section>
-        <section data-part="lexicon" className="lexical-part">
-          <PartTitle>Lexicon</PartTitle>
-          <LexiconPart query={query} entries={entries} saved={saved} count={lexicon.length} onChanged={() => void refreshLexicon()} onBrowse={() => setBrowsing(true)} />
         </section>
         <section data-part="external" className="lexical-part lexical-part-last">
           <PartTitle>Web</PartTitle>
@@ -237,14 +251,8 @@ export function LexicalPanel({ query, onLookup, onReplace }: LexicalPanelProps) 
             </ul>
           ) : <p className="lexical-message">Look up a word to open it on these sites.</p>}
         </section>
+        </>}
       </div>
-      {browsing && (
-        <LexiconPage lexicon={lexicon} initialWord={word} onChanged={() => void refreshLexicon()} onClose={() => setBrowsing(false)}
-          onLookup={(next) => {
-            setBrowsing(false)
-            lookUp(next)
-          }} />
-      )}
     </div>
   )
 }
@@ -266,7 +274,7 @@ function SearchBox({ word, onLookup, enabled }: { word: string | null; onLookup:
 
   useEffect(() => {
     const trimmed = text.trim()
-    if (!enabled || trimmed.length < 2 || trimmed === word) return
+    if (!enabled || trimmed.length < 2 || trimmed === word || parseWordQuestion(trimmed)) return
     let active = true
     const timer = window.setTimeout(() => {
       window.verdandi.dictionary.search(trimmed, 8).then((results) => { if (active) setSuggestions(results) }, () => {})
@@ -286,8 +294,12 @@ function SearchBox({ word, onLookup, enabled }: { word: string | null; onLookup:
     <div className="lexical-search">
       <input
         value={text}
-        placeholder="Look up a word"
-        onChange={(event) => setText(event.target.value)}
+        placeholder="Look up a word, or ask"
+        title="A word, or a question such as “other words for summer”, then Enter"
+        onChange={(event) => {
+          setText(event.target.value)
+          if (parseWordQuestion(event.target.value)) setSuggestions([])
+        }}
         onKeyDown={(event) => {
           if (event.key === 'Enter') submit(text)
           if (event.key === 'Escape') setSuggestions([])
@@ -310,13 +322,13 @@ function SearchBox({ word, onLookup, enabled }: { word: string | null; onLookup:
   )
 }
 
-function DefineTab({ word, entries, saved }: { word: string; entries: DictionaryEntry[]; saved: LexiconEntry | null }) {
+function DefineTab({ word, entries, save }: { word: string; entries: DictionaryEntry[]; save: ReactNode }) {
   const ipa = [...new Set(entries.flatMap((entry) => entry.ipa))].slice(0, 3)
   return (
     <div className="lexical-define">
       <h2 className="lexical-word">{entries[0]?.word ?? word}</h2>
       {ipa.length > 0 && <p className="lexical-ipa">{ipa.join(' · ')}</p>}
-      {saved && <p className="lexical-saved" title={saved.definition}>In your lexicon{saved.tags.length ? ` · ${saved.tags.join(', ')}` : ''}</p>}
+      {save}
       {entries.length === 0 && <p className="lexical-message">No entry in the local Wiktionary.</p>}
       {entries.map((entry) => (
         <section key={entry.id} className="lexical-entry">
@@ -405,44 +417,9 @@ function ThesaurusTab({ entries, saved, onLookup, onReplace }: {
       {groups.map((group) => (
         <section key={group.label} className="lexical-entry">
           <h3>{group.label}</h3>
-          <div className="chips">
-            {group.words.map((word) => (
-              <span key={word} className="chip">
-                <button type="button" onClick={(event) => (event.altKey && group.replaceable ? replace(word) : onLookup(word))}>{word}</button>
-                {group.replaceable && (
-                  <button type="button" className="chip-replace" title={`Replace with “${word}”`} onClick={() => replace(word)}>↵</button>
-                )}
-              </span>
-            ))}
-          </div>
+          <WordChips words={group.words.map((word) => ({ word }))} onLookup={onLookup} onReplace={group.replaceable ? replace : undefined} />
         </section>
       ))}
-    </div>
-  )
-}
-
-function LexiconPart({ query, entries, saved, count, onChanged, onBrowse }: {
-  query: LexicalQuery | null
-  entries: DictionaryEntry[] | null
-  saved: LexiconEntry | null
-  count: number
-  onChanged: () => void
-  onBrowse: () => void
-}) {
-  const [message, setMessage] = useState<string | null>(null)
-  return (
-    <div className="lexical-lexicon">
-      {query ? (
-        <LexiconForm key={`${query.word}|${saved?.added ?? ''}|${entries ? 'entries' : ''}`} word={query.word} context={query.context} source={query.source}
-          entries={entries} saved={saved} onSaved={(text) => {
-            setMessage(text)
-            onChanged()
-          }} />
-      ) : <p className="lexical-message">Look up a word to save it.</p>}
-      {message && <p className="lexical-message">{message}</p>}
-      <button type="button" className="link-button" onClick={onBrowse}>
-        {count ? `Browse your ${count.toLocaleString()} saved word${count === 1 ? '' : 's'}…` : 'Saved words…'}
-      </button>
     </div>
   )
 }

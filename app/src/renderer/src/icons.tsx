@@ -1,4 +1,4 @@
-import { BookOpen, Folder, ListTree, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Search, Sparkles } from 'lucide-react'
+import { BookMarked, BookOpen, Folder, ListTree, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, MessageCircleQuestion, Search, Sparkles } from 'lucide-react'
 
 // Lucide line icons, 16px, drawn in the current text color. The wrappers keep one
 // size and stroke weight across the app; use lucide-react directly for one-offs.
@@ -7,6 +7,8 @@ const SIZE = 16
 const STROKE = 1.8
 
 export const BookIcon = () => <BookOpen size={SIZE} strokeWidth={STROKE} aria-hidden="true" />
+export const LexiconIcon = () => <BookMarked size={SIZE} strokeWidth={STROKE} aria-hidden="true" />
+export const AskIcon = () => <MessageCircleQuestion size={SIZE} strokeWidth={STROKE} aria-hidden="true" />
 export const SparkleIcon = () => <Sparkles size={SIZE} strokeWidth={STROKE} aria-hidden="true" />
 export const FilesIcon = () => <Folder size={SIZE} strokeWidth={STROKE} aria-hidden="true" />
 export const OutlineIcon = () => <ListTree size={SIZE} strokeWidth={STROKE} aria-hidden="true" />

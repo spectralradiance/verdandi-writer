@@ -13,6 +13,8 @@ export interface Outline {
   sections: SectionSummary[]
   /** A folder document's sections' fields by id, as saved (its sections' `level` nests the outline). */
   fields: Record<string, Record<string, unknown>>
+  /** Its units show their marks. */
+  trackUnits: boolean
 }
 
 async function loadOutline(path: string): Promise<Outline> {
@@ -22,6 +24,7 @@ async function loadOutline(path: string): Promise<Outline> {
     path,
     sections: document && document.mtimeMs !== null ? summarizeSections(document.text, layerNamesOf(document)) : [],
     fields: document?.fields ?? {},
+    trackUnits: document?.trackUnits === true,
   }
 }
 

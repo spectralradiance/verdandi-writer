@@ -155,6 +155,8 @@ export function rejectSpec(state: EditorState, ids?: readonly number[]): Transac
 }
 
 export function acceptSuggestions(view: EditorView, ids?: readonly number[]): void {
+  // A locked layer keeps its suggestions waiting until it is unlocked.
+  if (view.state.readOnly) return
   const spec = acceptSpec(view.state, ids)
   if (spec) view.dispatch(spec)
 }

@@ -1,25 +1,36 @@
 import { type ReactNode, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
+import { type LayerComments, layerTexts, newCommentId, settleComments } from '../../shared/comments'
 import { folderName } from '../../shared/format'
-import type { TextDocument, TextFormat } from '../../shared/ipc'
+import { WHOLE_ID } from '../../shared/layerFiles'
+import { isOneText } from '../../shared/layerStats'
+import type { KeptSession, TextDocument, TextFormat } from '../../shared/ipc'
 import { dirname } from '../../shared/paths'
 import { replaceSectionOutput, type SectionSummary, sectionAtLine, splitSections, summarizeSections } from '../../shared/document'
-import { type FieldChange, type Layer, type LayerChange, layerHasContent, layerLabel, looksLikeVerdandiDocument, NOTES_LAYER, setLayerLabels, undeclaredCallouts } from '../../shared/layers'
+import { changedLocked, type FieldChange, type Layer, type LayerChange, layerHasContent, layerLabel, looksLikeVerdandiDocument, NOTES_LAYER, setLayerLabels, undeclaredCallouts } from '../../shared/layers'
+import { type ActiveSession, addTime, grownBy, nextLine, pauseSession, readActive, resumeSession, type SessionRecord, sessionView, startSession, unitSize } from '../../shared/sessions'
+import { jotInto } from '../../shared/jot'
+import { dayOf, draftLayer, levelField, sameUnit, shownView, type UnitChange, unitFieldChange, unitKeys } from '../../shared/units'
 import { type DocumentView, fieldValues, renameInView, type SavedView, showLayer } from '../../shared/views'
 import { loadView, storeView } from './documentView'
 import { readPref, writePref } from './prefs'
 import { extractHeadings, type Heading } from '../../shared/text'
 import { onDiskChange, touchesFile } from './changes'
-import type { MarkdownEditorHandle, WordInContext } from './editor/MarkdownEditor'
+import { CommentsPanel, type OpenComment } from './CommentsPanel'
+import type { MarkdownEditorHandle, WordInContext, WorkingPlace } from './editor/MarkdownEditor'
 import { SectionGrid } from './editor/SectionGrid'
 import { FindBox } from './FindBox'
 import { HistoryDialog } from './HistoryDialog'
 import { errorMessage } from './target'
 import { InChrome } from './TitleBar'
 import { ViewControls } from './ViewControls'
-import { FieldsDialog, FilterDialog, LayersDialog, SaveViewDialog } from './ViewDialogs'
-import { History, Volume2, X } from 'lucide-react'
-import { editorSource, type ReadingSource } from './readingSources'
+import { ArticleDialog, FieldsDialog, FilterDialog, LayersDialog, SaveViewDialog } from './ViewDialogs'
+import { History, MessageSquare, Volume2, X } from 'lucide-react'
+import { editorSource, type ReadingSource, selectedTextSource } from './readingSources'
+import { SelectionBar } from './SelectionBar'
+import type { MenuItem } from './menu'
+import { UnitChoices } from './UnitMark'
+import { EndSessionDialog, NextLine, SessionBar, SessionRecordDialog, SharedHere, StartSessionDialog } from './WritingSession'
 
 const AUTOSAVE_DELAY_MS = 1200
 const STATS_DELAY_MS = 400
@@ -60,7 +71,10 @@ export function layerInfo(text: string, names: readonly string[] | null, layer: 
     characters += content.length
     if (content.trim() && section.title !== null) filled += 1
   }
-  return { layer, words, characters, filled, sections: sections.filter((section) => section.title !== null).length }
+  // A whole document is one text, not one section of one.
+  // Nor is a layer that is a text of its own counted by section.
+  const named = layer !== 'output' && isOneText(sections, layer, names) ? 0 : sections.filter((section) => section.title !== null && section.id !== WHOLE_ID).length
+  return { layer, words, characters, filled, sections: named }
 }
 
 /** The section at the cursor of a single-file document. */
@@ -82,14 +96,17 @@ export interface DocumentPaneHandle {
   getText(): string
   getSelection(): string
   replaceAll(text: string): void
+  /** The layer and section being worked in, with their text. */
+  place(): WorkingPlace | null
   /** The section the cursor is in (a heading and the text under it). */
   currentSection(): CurrentSection | null
   /**
    * Shows `text` as suggested changes to section `index`'s output, after saving the
    * current text as a "Before AI" version in History. Returns how many changes were
-   * suggested, or null if that section no longer exists.
+   * suggested, null if that section no longer exists, 'locked' if the text is locked, or
+   * 'own' if the document takes only the writer's words.
    */
-  propose(text: string, label: string, index: number): number | null
+  propose(text: string, label: string, index: number): number | 'locked' | 'own' | null
   /**
    * Suggests replacing the one occurrence of `oldText` with `newText` (an agent's edit),
    * alongside suggestions already shown. With `snapshot`, first saves a "Before AI"
@@ -97,8 +114,18 @@ export interface DocumentPaneHandle {
    */
   proposeEdit(oldText: string, newText: string, label: string, snapshot: boolean): { count: number } | { error: string }
   openHistory(): void
+  /** Changes a section's status or reading mark (a unit's), saving pending edits first. */
+  changeUnit(id: string, change: UnitChange): void
+  /** Keeps the AI from putting words into the document, or lets it. */
+  setOwnWords(on: boolean): void
+  /** Adds a line to a section's notes and saves it; rejects when it can't. */
+  jot(id: string, line: string): Promise<void>
+  /** The unit in session, or the section last worked in, by its id. */
+  workingUnit(): string | null
   /** The document's layer names for the classifier (null for a one-file document's notes). */
   layerNames(): string[] | null
+  /** The layers that are texts of their own, not linked to the sections. */
+  wholeLayers(): string[]
   /** Opens the find box (Ctrl+F) on the box that last had the focus, with its selection to find. */
   openFind(): void
   /** What reading aloud reads in this document: from the selection or cursor, or the top of the screen. */
@@ -118,6 +145,10 @@ interface DocumentPaneProps {
   /** The document's sections (split at its headings) with their sizes, as you type. */
   onSections?: (sections: SectionSummary[]) => void
   onDirtyChange: (dirty: boolean) => void
+  /** A session is at its Write step: nothing but the writer's text and notes should show. */
+  onQuiet?: (quiet: boolean) => void
+  /** Whether the document takes only the writer's own words; null for one that can't say (a one-file document). */
+  onOwnWords?: (own: boolean | null) => void
   onFocus?: () => void
   onSelectWord?: (word: WordInContext) => void
   onClose?: () => void
@@ -132,6 +163,10 @@ interface DocumentPaneProps {
   readingAloud?: boolean
   /** Starts reading the document aloud from the given source, or stops (null). */
   onReadAloud?: (source: ReadingSource | null) => void
+  /** Opens the AI panel's chat on the selected text. */
+  onAskAi?: () => void
+  /** Looks up the selected word or phrase. */
+  onDictionary?: (word: string) => void
 }
 
 /**
@@ -164,6 +199,16 @@ function modeOf(document: TextDocument, keepAsFile: boolean): Mode {
   return looksLikeVerdandiDocument(document.text) ? 'convert' : 'read'
 }
 
+const NONE_LOCKED: readonly string[] = []
+
+/** What to say when a change would have edited locked layers. */
+function lockedNotice(layers: readonly string[]): string {
+  const names = layers.map((layer) => layerLabel(layer)).join(', ')
+  return layers.length === 1
+    ? `${names} is locked, so nothing was changed. Unlock it in Layers to edit it.`
+    : `${names} are locked, so nothing was changed. Unlock them in Layers to edit them.`
+}
+
 interface DiskState {
   mtimeMs: number | null
   format: TextFormat
@@ -171,8 +216,8 @@ interface DiskState {
 
 export function DocumentPane({
   ref, path, live, focusMode, reading = false, headerActions,
-  onInfo, onHeadings, onSections, onDirtyChange, onFocus, onSelectWord, onClose, keepAsFile = false, onConverted,
-  readingAloud = false, onReadAloud,
+  onInfo, onHeadings, onSections, onDirtyChange, onQuiet, onOwnWords, onFocus, onSelectWord, onClose, keepAsFile = false, onConverted,
+  readingAloud = false, onReadAloud, onAskAi, onDictionary,
 }: DocumentPaneProps) {
   const [loaded, setLoaded] = useState<{ document: TextDocument; generation: number } | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -187,9 +232,16 @@ export function DocumentPane({
   const [finding, setFinding] = useState<{ seed: string; key: number } | null>(null)
   const [savedViews, setSavedViews] = useState<SavedView[]>([])
   const [activeView, setActiveView] = useState<string | null>(null)
-  const [dialog, setDialog] = useState<'save' | 'filter' | 'layers' | null>(null)
+  const [dialog, setDialog] = useState<'save' | 'filter' | 'layers' | 'article' | null>(null)
   const [layerBusy, setLayerBusy] = useState(false)
   const [layerError, setLayerError] = useState<string | null>(null)
+  /** A document folder's comments, kept in step with the marks in its text (null for a one-file document). */
+  const [comments, setComments] = useState<LayerComments | null>(null)
+  const commentsNow = useRef<LayerComments | null>(null)
+  /** Comments deleted since the document opened, for when undo brings their marks back. */
+  const removedComments = useRef<LayerComments>({})
+  const [commentsOpen, setCommentsOpen] = useState(false)
+  const [openComment, setOpenComment] = useState<OpenComment | null>(null)
   /** The section whose fields are being edited, by its id. */
   const [editingFields, setEditingFields] = useState<{ id: string; title: string } | null>(null)
   // Callout types left as text on purpose, so the offer to make them layers is not repeated.
@@ -204,9 +256,17 @@ export function DocumentPane({
   /** The layer names the text's blocks use (null: a one-file document, notes only). */
   const layerNames = useRef<string[] | null>(null)
   /** Layers of images, whose words (file names) aren't counted. */
+  const wholeLayers = useRef<string[]>([])
   const galleryNames = useRef<string[]>([])
   /** The layer each row starts with, for the status bar's counts. */
   const focusLayer = useRef('output')
+
+  /** The writing session in this document, open or left for later. It outlives the window. */
+  const [session, setSession] = useState<ActiveSession | null>(() => readActive(readPref(`session:${path.toLowerCase()}`)))
+  const [records, setRecords] = useState<KeptSession[]>([])
+  const [sessionDialog, setSessionDialog] = useState<{ start: { key: string; name: string } } | { end: { words: number; lines: number } } | { record: true; unit: string | null; adding: boolean; units: string[] } | null>(null)
+  /** Counts the pauses in the typing, for what is worked out from the text then. */
+  const [textTick, setTextTick] = useState(0)
 
   const editor = useRef<MarkdownEditorHandle>(null)
   const disk = useRef<DiskState | null>(null)
@@ -216,26 +276,43 @@ export function DocumentPane({
   const inFlight = useRef<Promise<boolean> | null>(null)
   const autosaveTimer = useRef<number | undefined>(undefined)
   const statsTimer = useRef<number | undefined>(undefined)
+  // Each change to a unit's mark waits for the one before: they all start from the document's token as last saved.
+  const settingsQueue = useRef<Promise<void>>(Promise.resolve())
+  const unitChange = useRef<(id: string, change: UnitChange) => void>(() => {})
+  /** The sections' fields as last known, for a change queued behind another. */
+  const fieldsNow = useRef<TextDocument['fields']>(undefined)
   // Lets save() reschedule itself for edits made while it was writing.
   const saveLater = useRef<() => void>(() => {})
 
   // The parent's latest callbacks, read through a ref so that their identity
   // changing on every parent render does not re-run the file load.
-  const parent = useRef({ onInfo, onHeadings, onSections, onDirtyChange, onConverted })
+  const parent = useRef({ onInfo, onHeadings, onSections, onDirtyChange, onConverted, onQuiet, onOwnWords })
   useLayoutEffect(() => {
-    parent.current = { onInfo, onHeadings, onSections, onDirtyChange, onConverted }
+    parent.current = { onInfo, onHeadings, onSections, onDirtyChange, onConverted, onQuiet, onOwnWords }
   })
+
+  const currentText = useCallback(() => editor.current?.getText() ?? '', [])
 
   const updateState = useCallback((next: SaveState) => {
     state.current = next
     setSaveState(next)
   }, [])
 
+  const putComments = useCallback((next: LayerComments | null) => {
+    if (JSON.stringify(next) === JSON.stringify(commentsNow.current)) return
+    commentsNow.current = next
+    setComments(next)
+  }, [])
+  const settle = useCallback((text: string) => {
+    if (commentsNow.current) putComments(settleComments(layerTexts(text, layerNames.current ?? []), commentsNow.current, removedComments.current))
+  }, [putComments])
+
   const reportStats = useCallback((text: string, format: TextFormat) => {
+    settle(text)
     parent.current.onInfo({ ...layerInfo(text, layerNames.current, focusLayer.current), format })
     parent.current.onHeadings?.(extractHeadings(text, layerNames.current))
     parent.current.onSections?.(summarizeSections(text, layerNames.current))
-  }, [])
+  }, [settle])
 
   const convert = useCallback(async () => {
     setConverting(true)
@@ -252,7 +329,10 @@ export function DocumentPane({
     disk.current = { mtimeMs: document.mtimeMs, format: document.format }
     if (document.layers) setLayerLabels(document.layers)
     layerNames.current = document.layers ? document.layers.map((layer) => layer.name) : null
+    wholeLayers.current = (document.layers ?? []).filter((layer) => layer.whole).map((layer) => layer.name)
     galleryNames.current = (document.layers ?? []).filter((layer) => layer.kind === 'gallery').map((layer) => layer.name)
+    removedComments.current = {}
+    putComments(document.folder ? document.comments ?? {} : null)
     setView(loadView(path, (document.layers ?? [NOTES_LAYER]).map((layer) => layer.name)))
     if (document.folder) void window.verdandi.documents.readViews(path).then(setSavedViews, () => setSavedViews([]))
     version.current = 0
@@ -267,7 +347,7 @@ export function DocumentPane({
     if (told) setNotice(told)
     // A one-file Verdandi document becomes a document folder as soon as it opens.
     if (modeOf(document, keepAsFile) === 'convert') void convert()
-  }, [reportStats, updateState, keepAsFile, convert, path])
+  }, [reportStats, updateState, keepAsFile, convert, path, putComments])
 
   const load = useCallback(() => window.verdandi.files.read(path).then(
     applyDocument,
@@ -286,7 +366,43 @@ export function DocumentPane({
   }, [saveState])
 
   // The status bar counts the focus layer: choosing another counts that one.
-  const primary = view?.primary ?? 'output'
+  const layersNow = loaded?.document.layers
+  const trackUnits = loaded?.document.trackUnits === true
+  /** The view as shown: a draft being read comes first, whatever the view says. */
+  const inSession = trackUnits && session?.open ? session : null
+  const shown = useMemo(() => {
+    const layers = (layersNow ?? []) as Layer[]
+    return view && (inSession ? sessionView(view, inSession, layers) : shownView(view, layers, trackUnits))
+  }, [view, layersNow, trackUnits, inSession])
+  useEffect(() => writePref(`session:${path.toLowerCase()}`, session && JSON.stringify(session)), [path, session])
+  useEffect(() => {
+    if (trackUnits) void window.verdandi.documents.readSessions(path).then(setRecords, (error: unknown) => setNotice(`The session record couldn’t be read: ${errorMessage(error)}`))
+  }, [path, trackUnits])
+  // The session's clock: only while its page shows.
+  const timing = inSession !== null
+  useEffect(() => {
+    if (!timing) return
+    let last = Date.now()
+    const tick = () => {
+      const now = Date.now()
+      const seconds = Math.round((now - last) / 1000)
+      last = now
+      setSession((current) => current && addTime(current, seconds))
+    }
+    const timer = window.setInterval(tick, 15_000)
+    return () => {
+      window.clearInterval(timer)
+      tick()
+    }
+  }, [timing])
+  const quiet = inSession?.step === 'write' && !reading
+  useEffect(() => {
+    parent.current.onQuiet?.(quiet)
+    return () => parent.current.onQuiet?.(false)
+  }, [quiet])
+  const ownWords = loaded?.document.folder ? loaded.document.ownWords === true : null
+  useEffect(() => parent.current.onOwnWords?.(ownWords), [ownWords])
+  const primary = shown?.primary ?? 'output'
   useEffect(() => {
     if (focusLayer.current === primary) return
     focusLayer.current = primary
@@ -323,11 +439,13 @@ export function DocumentPane({
 
     const target = version.current
     const text = handle.getText()
+    settle(text)
+    const ownComments = commentsNow.current
     updateState('saving')
     const run = (async () => {
       try {
         const result = await window.verdandi.files.write({
-          path, text, format: meta.format, expectedMtimeMs: meta.mtimeMs, force,
+          path, text, format: meta.format, expectedMtimeMs: meta.mtimeMs, force, ...(ownComments ? { comments: ownComments } : {}),
         })
         if (!result.ok) {
           updateState('conflict')
@@ -363,7 +481,7 @@ export function DocumentPane({
     } finally {
       inFlight.current = null
     }
-  }, [path, updateState])
+  }, [path, updateState, settle])
 
   // A restore point from before the AI touched anything, in case the writer accepts and regrets it.
   const saveRestorePoint = useCallback((current: string, label: string) => {
@@ -372,6 +490,15 @@ export function DocumentPane({
     }
   }, [path])
 
+  const locked = loaded?.document.locked ?? NONE_LOCKED
+  const sizeNow = (unit: string) => unitSize(editor.current?.getText() ?? '', layerNames.current, unit)
+  /** Puts the session's page away, keeping the session: its time stops until it is taken up again. */
+  const leaveSession = () => setSession((current) => (current?.open ? pauseSession(current, sizeNow(current.unit)) : current))
+  const sessionRef = useRef<{ unit: string | null; leave: () => void }>({ unit: null, leave: () => {} })
+  const setOwn = useRef<(on: boolean) => void>(() => {})
+  useLayoutEffect(() => {
+    sessionRef.current = { unit: inSession?.unit ?? null, leave: leaveSession }
+  })
   useImperativeHandle(ref, () => ({
     speechSource: () => editorSource(editor),
     openFind: () => {
@@ -381,12 +508,25 @@ export function DocumentPane({
     },
     flush: () => save(),
     // Lines are the file's; the editor starts after the held-back heading.
-    revealLine: (line) => editor.current?.revealLine(line),
+    revealLine: (line) => {
+      const { unit, leave } = sessionRef.current
+      if (unit !== null) {
+        const sections = splitSections(editor.current?.getText() ?? '', layerNames.current)
+        if (sections[sectionAtLine(sections, line)]?.id !== unit) {
+          // Somewhere else in the document: the session waits, and its page makes way first.
+          leave()
+          window.setTimeout(() => editor.current?.revealLine(line), 50)
+          return
+        }
+      }
+      editor.current?.revealLine(line)
+    },
     currentWord: () => editor.current?.currentWord() ?? null,
     replaceWord: (replacement) => editor.current?.replaceWord(replacement) ?? false,
     getText: () => editor.current?.getText() ?? '',
     getSelection: () => editor.current?.getSelection() ?? '',
     replaceAll: (text) => editor.current?.replaceAll(text),
+    place: () => editor.current?.place?.() ?? null,
     currentSection: () => {
       const handle = editor.current
       if (!handle) return null
@@ -398,9 +538,11 @@ export function DocumentPane({
     propose: (text, label, index) => {
       const handle = editor.current
       if (!handle) return null
+      if (ownWords) return 'own'
       const current = handle.getText()
       const next = replaceSectionOutput(current, index, text, layerNames.current)
       if (next === null) return null
+      if (changedLocked(current, next, layerNames.current, locked).length > 0) return 'locked'
       const count = handle.propose(next, label)
       if (count > 0) saveRestorePoint(current, label)
       return count
@@ -408,6 +550,7 @@ export function DocumentPane({
     proposeEdit: (oldText, newText, label, snapshot) => {
       const handle = editor.current
       if (!handle) return { error: 'That file is no longer open.' }
+      if (ownWords) return { error: 'The writer keeps this document to their own words, so no edit can be suggested in it. Don’t offer replacement wording in the chat either: say what is missing, wrong or unclear, and leave the wording to them.' }
       const current = handle.getText()
       let from = 0
       if (oldText) {
@@ -417,13 +560,34 @@ export function DocumentPane({
       } else if (current.trim()) {
         return { error: 'old_text is empty, which is only allowed for an empty file.' }
       }
+      const next = current.slice(0, from) + newText + current.slice(from + oldText.length)
+      const held = changedLocked(current, next, layerNames.current, locked)
+      if (held.length > 0) return { error: `The ${held.map((layer) => layerLabel(layer)).join(', ')} layer is locked by the writer, so it can’t be edited.` }
       const count = handle.proposeRange(from, from + oldText.length, newText, label)
       if (count > 0 && snapshot) saveRestorePoint(current, label)
       return { count }
     },
     openHistory: () => setHistoryOpen(true),
+    changeUnit: (id, change) => unitChange.current(id, change),
+    setOwnWords: (on) => setOwn.current(on),
+    jot: async (id, line) => {
+      const handle = editor.current
+      if (!handle) throw new Error('the document isn’t open yet')
+      const next = jotInto(handle.getText(), id, line, layerNames.current ?? [])
+      if (next === null) throw new Error('that section isn’t in the document any more')
+      if (!handle.replaceAll(next)) throw new Error('its notes are locked')
+      if (!(await save())) throw new Error('it is in the notes, but the document couldn’t be saved')
+    },
+    workingUnit: () => {
+      if (sessionRef.current.unit !== null) return sessionRef.current.unit
+      const handle = editor.current
+      if (!handle) return null
+      const sections = splitSections(handle.getText(), layerNames.current)
+      return sections[sectionAtLine(sections, handle.cursorLine())]?.id ?? null
+    },
     layerNames: () => layerNames.current,
-  }), [save, saveRestorePoint])
+    wholeLayers: () => wholeLayers.current,
+  }), [save, saveRestorePoint, locked, ownWords])
 
   useEffect(() => {
     saveLater.current = () => {
@@ -444,8 +608,41 @@ export function DocumentPane({
     statsTimer.current = window.setTimeout(() => {
       const format = disk.current?.format
       if (editor.current && format) reportStats(editor.current.getText(), format)
+      setTextTick((count) => count + 1)
     }, STATS_DELAY_MS)
   }, [reportStats, updateState])
+
+  /** Marks the selection for a new comment, and opens the comment to write it. */
+  const addComment = () => {
+    const handle = editor.current
+    if (!handle || !commentsNow.current) return
+    const texts = layerTexts(handle.getText(), layerNames.current ?? [])
+    const added = handle.addComment?.((layer) => newCommentId(texts[layer] ?? '', commentsNow.current?.[layer], removedComments.current[layer]))
+    if (!added) return
+    if ('error' in added) {
+      setNotice(added.error)
+      return
+    }
+    settle(handle.getText())
+    setCommentsOpen(true)
+    setOpenComment({ ...added, at: Date.now() })
+  }
+  const writeComment = (layer: string, id: string, text: string) => {
+    const current = commentsNow.current
+    if (!current) return
+    putComments({ ...current, [layer]: (current[layer] ?? []).map((comment) => (comment.id === id ? { ...comment, text } : comment)) })
+    onDocChanged()
+  }
+  const removeComment = (layer: string, id: string) => {
+    const current = commentsNow.current
+    const comment = current?.[layer]?.find((item) => item.id === id)
+    if (!current || !comment) return
+    removedComments.current = { ...removedComments.current, [layer]: [...(removedComments.current[layer] ?? []).filter((item) => item.id !== id), comment] }
+    const left = current[layer].filter((item) => item.id !== id)
+    putComments(Object.fromEntries(Object.entries({ ...current, [layer]: left }).filter(([, list]) => list.length > 0)))
+    editor.current?.unmarkComment?.(layer, id)
+    onDocChanged()
+  }
 
   const reloadFromDisk = () => {
     if (window.confirm('Discard your unsaved changes and load the version on disk?')) void load()
@@ -496,29 +693,38 @@ export function DocumentPane({
       }
       setNotice(`${label}.`)
       await load()
+      return true
     } catch (error) {
       setLayerError(`Couldn’t change the layers: ${errorMessage(error)}`)
+      return false
     } finally {
       setLayerBusy(false)
     }
   }
 
-  /** Changes one section's fields in its file: saves first, then writes them without reloading the editor. */
-  const changeFields = async (id: string, change: FieldChange) => {
+  /**
+   * Changes what the main file's frontmatter says: saves first, then runs `write` (given the
+   * document's token) without reloading the editor, and puts what it returns in the loaded document.
+   */
+  const changeSettings = async <T extends { mtimeMs: number }>(
+    write: (expectedMtimeMs: number | null) => Promise<T>, apply: (document: TextDocument, result: T) => TextDocument, failed: string,
+    /** Where a failure is told: the open dialog, or the banner when there is none. */
+    tell: (message: string) => void = setLayerError,
+  ) => {
     setLayerBusy(true)
     setLayerError(null)
     try {
       if (!(await save())) throw new Error('your edits could not be saved first')
       const known = disk.current
       if (!known) return
-      const run = window.verdandi.documents.setFields(path, id, change, known.mtimeMs).then((result) => {
+      const run = write(known.mtimeMs).then((result) => {
         disk.current = { ...known, mtimeMs: result.mtimeMs }
         return result
       })
       // The watcher waits for this, so it finds the document as the editor knows it.
       const settled = run.then(() => true, () => false)
       inFlight.current = settled
-      let result: Awaited<typeof run>
+      let result: T
       try {
         result = await run
       } finally {
@@ -526,17 +732,111 @@ export function DocumentPane({
       }
       setLoaded((previous) => previous && {
         ...previous,
-        document: { ...previous.document, mtimeMs: result.mtimeMs, fields: { ...previous.document.fields, [id]: result.fields } },
+        document: { ...apply(previous.document, result), mtimeMs: result.mtimeMs },
       })
       setEditingFields(null)
     } catch (error) {
-      setLayerError(`Couldn’t save the fields: ${errorMessage(error)}`)
+      tell(`${failed}: ${errorMessage(error)}`)
     } finally {
       setLayerBusy(false)
     }
   }
 
+  /** Changes one section's fields. */
+  const changeFields = (id: string, change: FieldChange) => changeSettings(
+    (expected) => window.verdandi.documents.setFields(path, id, change, expected),
+    (document, result) => ({ ...document, fields: { ...document.fields, [id]: result.fields } }),
+    'Couldn’t save the fields',
+  )
+
+  useLayoutEffect(() => {
+    fieldsNow.current = loaded?.document.fields
+    unitChange.current = (id, change) => {
+      settingsQueue.current = settingsQueue.current.then(async () => {
+        if (sameUnit(fieldsNow.current?.[id], change)) return
+        await changeSettings(
+          async (expected) => {
+            const result = await window.verdandi.documents.setFields(path, id, unitFieldChange(change, dayOf(new Date())), expected)
+            fieldsNow.current = { ...fieldsNow.current, [id]: result.fields }
+            return result
+          },
+          (document, result) => ({ ...document, fields: { ...document.fields, [id]: result.fields } }),
+          'Couldn’t save the mark', setNotice,
+        )
+      })
+    }
+  })
+  /** Shows the units' marks, or puts them away. */
+  const setTracking = (on: boolean) => {
+    settingsQueue.current = settingsQueue.current.then(() => changeSettings(
+      (expected) => window.verdandi.documents.setTrackUnits(path, on, expected),
+      (document) => ({ ...document, trackUnits: on }),
+      'Couldn’t change the unit marks', setNotice,
+    ))
+  }
+
+  useLayoutEffect(() => {
+    setOwn.current = (on) => {
+      settingsQueue.current = settingsQueue.current.then(() => changeSettings(
+        (expected) => window.verdandi.documents.setOwnWords(path, on, expected),
+        (document) => ({ ...document, ownWords: on }),
+        'Couldn’t change “My words only”', setNotice,
+      ))
+    }
+  })
+
+  /** Back on the document after a session, at the unit it was on. */
+  const goToUnit = (unit: string) => window.setTimeout(() => {
+    const line = splitSections(editor.current?.getText() ?? '', layerNames.current).find((section) => section.id === unit)?.line
+    if (line) editor.current?.revealLine(line)
+  }, 50)
+  const beginSession = (unit: { key: string; name: string }, capacity: ActiveSession['capacity'], minutes: number | null) => {
+    const now = new Date()
+    const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+    setSession(startSession(unit.key, unit.name, `${dayOf(now)}T${time}`, sizeNow(unit.key), capacity, minutes))
+    setSessionDialog(null)
+  }
+  const askToEnd = () => session && setSessionDialog({ end: grownBy(session, sizeNow(session.unit)) })
+  const finishSession = () => {
+    if (session) goToUnit(session.unit)
+    setSession(null)
+    setSessionDialog(null)
+  }
+  const keepSession = async (record: SessionRecord) => {
+    void save()
+    setRecords(await window.verdandi.documents.addSession(path, record))
+    finishSession()
+    setNotice(`Your session on “${record.unit}” is in the record.${record.next?.trim() ? ' Your line will be waiting when you come back to it.' : ''}`)
+  }
+  const sessionMenu = (unit: { key: string; name: string } | null): MenuItem[] => [
+    ...(session ? [
+      { label: `Go back to “${session.name}”`, title: 'The session you left for later', onClick: () => setSession((current) => current && resumeSession(current, sizeNow(current.unit))) },
+      { label: 'End that session…', onClick: askToEnd },
+    ] : [
+      { label: unit ? `Start on “${unit.name}”…` : 'Start a session…', disabled: !unit, title: 'Read the draft, write without it, then compare the two', onClick: () => unit && setSessionDialog({ start: unit }) },
+    ]),
+    'separator',
+    { label: 'Add a session on paper…', onClick: () => setSessionDialog({ record: true, unit: unit?.name ?? null, adding: true, units: unitNames() }) },
+    { label: 'Session record…', onClick: () => setSessionDialog({ record: true, unit: unit?.name ?? null, adding: false, units: unitNames() }) },
+  ]
+
+  /** Locks a layer against editing, or unlocks it (`output` is the text). */
+  const lockLayer = (layer: string, lock: boolean) => changeSettings(
+    (expected) => window.verdandi.documents.setLocked(path, layer, lock, expected),
+    (document, result) => ({ ...document, locked: result.locked }),
+    `Couldn’t ${lock ? 'lock' : 'unlock'} the layer`,
+  )
+
+  /** The names of the document's units, in order. */
+  const unitNames = () => {
+    const sections = splitSections(editor.current?.getText() ?? '', layerNames.current).flatMap(({ id, title, level }) => (id === null || title === null ? [] : [{ key: id, title, level: levelField(loaded?.document.fields?.[id]?.level) ?? level }]))
+    const units = new Set(unitKeys(sections))
+    return sections.filter(({ key }) => units.has(key)).map(({ title }) => title)
+  }
+
   const fileName = folderName(path)
+  const articleDraft = draftLayer((loaded?.document.layers ?? []) as Layer[])
+  const commentCount = Object.values(comments ?? {}).reduce((sum, list) => sum + list.length, 0)
 
   // A callout written in Obsidian with a type the document does not declare stays text; offer to make it a layer.
   const newCallout = useMemo(() => {
@@ -581,7 +881,7 @@ export function DocumentPane({
         {exists && !reading && (
           <button type="button" className="tool-button history-button" onClick={() => setHistoryOpen(true)} title="History: earlier versions of this file" aria-label="History"><History size={16} strokeWidth={1.8} aria-hidden="true" /></button>
         )}
-        {loaded && view && mode !== 'convert' && !reading && (
+        {loaded && view && mode !== 'convert' && !reading && !inSession && (
           <ViewControls
             view={view}
             onView={changeView}
@@ -600,6 +900,7 @@ export function DocumentPane({
               setActiveView(null)
             }}
             onFilter={() => setDialog('filter')}
+            units={loaded.document.folder ? { on: trackUnits, onToggle: () => setTracking(!trackUnits), whole: loaded.document.structure === 'whole', onArticle: () => setDialog('article') } : null}
           />
         )}
         {loaded && mode !== 'convert' && (
@@ -633,9 +934,30 @@ export function DocumentPane({
           }}
         />
       )}
+      {dialog === 'article' && loaded?.document.folder && (
+        <ArticleDialog
+          name={fileName}
+          whole={loaded.document.structure === 'whole'}
+          draft={articleDraft === null ? null : { name: articleDraft, locked: locked.includes(articleDraft) }}
+          busy={layerBusy}
+          error={layerError}
+          onStart={(lock) => void changeLayers({ article: { lock } }, `“${fileName}” is now one article, with a mark by its name${lock ? ', and its draft is locked' : ''}`)
+            .then((done) => done && setDialog(null))}
+          onClose={() => {
+            setDialog(null)
+            setLayerError(null)
+          }}
+        />
+      )}
       {dialog === 'layers' && loaded?.document.layers && view && (
         <LayersDialog
           layers={loaded.document.layers as Layer[]}
+          locked={locked}
+          onLock={(layer, lock) => void lockLayer(layer, lock)}
+          structure={loaded.document.structure ?? 'sections'}
+          onStructure={(structure) => void changeLayers({ structure }, structure === 'whole'
+            ? 'Each layer is now a text of its own, with its own headings'
+            : 'The layers now share the text’s sections')}
           view={view}
           onViewChange={changeView}
           busy={layerBusy}
@@ -661,14 +983,30 @@ export function DocumentPane({
           }}
         />
       )}
+      {sessionDialog && 'start' in sessionDialog && (
+        <StartSessionDialog name={sessionDialog.start.name} next={nextLine(records, sessionDialog.start.name)} records={records}
+          onStart={(capacity, minutes) => beginSession(sessionDialog.start, capacity, minutes)} onClose={() => setSessionDialog(null)} />
+      )}
+      {sessionDialog && 'end' in sessionDialog && session && (
+        <EndSessionDialog session={session} size={sessionDialog.end} onEnd={keepSession} onDrop={finishSession} onClose={() => setSessionDialog(null)}
+          marks={loaded?.document.fields?.[session.unit] && (
+            <UnitChoices name={session.name} fields={loaded.document.fields[session.unit]} onChange={(change) => unitChange.current(session.unit, change)} />
+          )} />
+      )}
+      {sessionDialog && 'record' in sessionDialog && (
+        <SessionRecordDialog records={records} unit={sessionDialog.unit} article={loaded?.document.structure === 'whole'} adding={sessionDialog.adding} units={sessionDialog.units}
+          onAdd={async (record) => setRecords(await window.verdandi.documents.addSession(path, record))}
+          onRemove={async (record) => setRecords(await window.verdandi.documents.removeSession(path, record))}
+          onClose={() => setSessionDialog(null)} />
+      )}
       {historyOpen && (
         <HistoryDialog
           path={path}
           current={() => editor.current?.getText() ?? ''}
           onRestore={(text) => {
             setHistoryOpen(false)
-            editor.current?.replaceAll(text)
-            setNotice('Restored an earlier version. It saves automatically; Ctrl+Z undoes it.')
+            // Refused when it would change a locked layer, which the grid says.
+            if (editor.current?.replaceAll(text)) setNotice('Restored an earlier version. It saves automatically; Ctrl+Z undoes it.')
           }}
           onClose={() => setHistoryOpen(false)}
         />
@@ -712,6 +1050,21 @@ export function DocumentPane({
       )}
 
       {loaded && view && mode !== 'convert' ? (
+        <>
+        <SelectionBar actions={() => {
+          const handle = editor.current
+          const place = handle?.place?.()
+          if (!handle || !place) return null
+          const editable = mode === 'edit' && !reading && !locked.includes(place.kind)
+          return {
+            text: handle.getSelection(),
+            onReadAloud: onReadAloud && (() => onReadAloud(selectedTextSource(editor))),
+            onAskAi,
+            onDictionary,
+            onComment: comments && editable ? addComment : undefined,
+            canCut: editable,
+          }
+        }} />
         <SectionGrid
           key={loaded.generation}
           readOnly={mode === 'read'}
@@ -723,7 +1076,9 @@ export function DocumentPane({
           focusMode={focusMode}
           reading={reading}
           layers={loaded.document.layers ?? null}
-          view={view}
+          locked={locked}
+          onLocked={(names) => setNotice(lockedNotice(names))}
+          view={shown ?? view}
           onViewChange={changeView}
           heading={(
             <div className="document-title" title={path}>
@@ -732,14 +1087,65 @@ export function DocumentPane({
             </div>
           )}
           fields={loaded.document.fields}
+          onAddComment={mode === 'edit' && !reading ? addComment : undefined}
+          onOpenComment={(layer, id) => {
+            if (reading || !comments) return
+            setCommentsOpen(true)
+            setOpenComment({ layer, id, at: Date.now() })
+          }}
+          tools={comments && !reading && (
+            <button type="button" className="icon-button section-head-button" aria-pressed={commentsOpen} onClick={() => setCommentsOpen((shown) => !shown)}
+              onMouseDown={(event) => event.preventDefault()}
+              aria-label="Comments" title={commentsOpen ? 'Close the comments' : 'Comments (Ctrl+Alt+M comments on the selected words)'}>
+              <MessageSquare size={15} aria-hidden="true" />
+              {commentCount > 0 && <span className="section-layers-count">{commentCount}</span>}
+            </button>
+          )}
+          aside={commentsOpen && comments && !reading && (
+            <CommentsPanel comments={comments} first={primary} locked={locked} open={openComment}
+              onText={writeComment} onRemove={removeComment} onGo={(layer, id) => editor.current?.showComment?.(id, layer)}
+              onAdd={mode === 'edit' ? addComment : undefined} onClose={() => setCommentsOpen(false)} />
+          )}
           onManageLayers={loaded.document.folder && mode === 'edit' && !reading ? () => setDialog('layers') : undefined}
           onEditFields={loaded.document.folder && mode === 'edit' && !reading ? (id, title) => setEditingFields({ id, title }) : undefined}
+          onUnit={trackUnits && mode === 'edit' ? (id, change) => unitChange.current(id, change) : undefined}
+          sessions={trackUnits && mode === 'edit' ? {
+            menu: sessionMenu,
+            start: (key, name) => {
+              // One at a time: the one left for later is ended first.
+              if (session) askToEnd()
+              else setSessionDialog({ start: { key, name } })
+            },
+            bar: inSession && (
+              <SessionBar session={inSession} records={records} hasNotes={(layersNow ?? []).some((layer) => layer.name === 'notes')} hasDraft={draftLayer((layersNow ?? []) as Layer[]) !== null}
+                onChange={(change) => setSession((current) => current && { ...current, ...change })}
+                onLeave={() => {
+                  leaveSession()
+                  goToUnit(inSession.unit)
+                }}
+                onEnd={askToEnd} />
+            ),
+            sideHead: inSession?.step === 'compare' && (
+              <SharedHere getText={currentText} tick={textTick} unit={inSession.unit} layers={(layersNow ?? []) as Layer[]}
+                onGo={(phrase) => {
+                  const text = editor.current?.getText() ?? ''
+                  const start = text.indexOf(phrase, text.split('\n', Math.max(0, (splitSections(text, layerNames.current).find((section) => section.id === inSession.unit)?.line ?? 1) - 1)).join('\n').length)
+                  if (start >= 0) editor.current?.focusAt(start)
+                }} />
+            ),
+            next: (name) => {
+              const line = nextLine(records, name)
+              return line && <NextLine text={line} />
+            },
+            onLost: leaveSession,
+          } : undefined}
           onDocChanged={onDocChanged}
           onSave={() => void save()}
           onBlur={() => void save()}
           onFocus={onFocus}
           onSelectWord={onSelectWord}
         />
+        </>
       ) : (
         <div className="document-message">{mode === 'convert' ? 'Making it a document…' : 'Opening…'}</div>
       )}

@@ -182,6 +182,7 @@ export function addOrJumpToNotes(view: EditorView): boolean {
     const line = state.doc.line(Math.min(plan.line, state.doc.lines))
     view.dispatch({ selection: { anchor: line.to }, scrollIntoView: true })
   } else {
+    if (state.readOnly) return false
     view.dispatch({
       changes: { from: plan.offset, insert: plan.insert },
       selection: { anchor: plan.cursor },

@@ -54,13 +54,13 @@ export function ChatHistoryList({ currentId, saves, busy, onOpened }: ChatHistor
   return (
     <div className="chat-history">
       {(chats?.length ?? 0) > 8 && (
-        <input className="chat-history-filter" value={filter} placeholder="Filter by first message" aria-label="Filter chats"
+        <input className="chat-history-filter" value={filter} placeholder="Filter by title" aria-label="Filter chats"
           onChange={(event) => setFilter(event.target.value)} />
       )}
       {message && <p className="lexical-message status-error">{message}</p>}
       {chats === null ? <p className="lexical-hint">Loading…</p>
         : chats.length === 0 ? <p className="lexical-hint">No saved chats yet. Each chat is saved as you go.</p>
-          : shown.length === 0 ? <p className="lexical-hint">No chat starts with those words.</p>
+          : shown.length === 0 ? <p className="lexical-hint">No chat has those words in its title.</p>
             : (
               <ul>
                 {shown.map((chat) => (

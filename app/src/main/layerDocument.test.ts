@@ -8,9 +8,10 @@ import { sectionId } from '../shared/layerFiles'
 import { sectionMarkerLine } from '../shared/text'
 import { BackupStore, PathGuard } from './fileService'
 import {
-  changeLayers, convertFileToFolder, createLayerDocument, isFolderDocument, ORIGINAL_DIR, readLayerDocument, readViews, renameLayerDocument, saveViews,
+  changeLayers, convertFileToFolder, createLayerDocument, isFolderDocument, ORIGINAL_DIR, readLayerDocument, readViews, renameLayerDocument, saveViews, setLayerLocked, setSectionFields,
   undoConversion, writeLayerDocument,
 } from './layerDocument'
+import { readFolder } from './workspaceService'
 
 const trash = (target: string) => rm(target, { recursive: true, force: true })
 const backups = async () => new BackupStore(await mkdtemp(path.join(tmpdir(), 'verdandi-backups-')), new PathGuard(() => [tmpdir()]))
@@ -179,6 +180,31 @@ describe('layers, views and names', () => {
     expect(await read(folder, 'Eras.md')).not.toContain('asides')
   })
 
+  it('locks and unlocks layers in the main file, following a rename and refusing to delete one', async () => {
+    const folder = await document({ 'Eras - Draft 10-18.md': '## Two\n\nOlder two.\n' })
+    const store = await backups()
+    const before = await readLayerDocument(folder)
+    expect(before.locked).toEqual([])
+    const first = await setLayerLocked(folder, 'output', true, before.mtimeMs, store)
+    expect(first.locked).toEqual(['output'])
+    const second = await setLayerLocked(folder, 'draft-10-18', true, first.mtimeMs, store)
+    expect(await read(folder, 'Eras.md')).toContain('locked-layers: [text, draft-10-18]')
+    // Locking a layer found in the folder doesn't declare it, and nothing else in the file changes.
+    expect((await read(folder, 'Eras.md')).replace('locked-layers: [text, draft-10-18]\n', '')).toBe(MAIN)
+    await expect(setLayerLocked(folder, 'notes', true, before.mtimeMs, store)).rejects.toThrow(/changed on disk/)
+    await expect(setLayerLocked(folder, 'missing', true, null, store)).rejects.toThrow(/no layer/)
+
+    await setLayerLocked(folder, 'notes', true, second.mtimeMs, store)
+    await expect(changeLayers(folder, { remove: 'notes' }, store, trash)).rejects.toThrow(/locked/)
+    await changeLayers(folder, { rename: 'notes', to: 'remarks' }, store, trash)
+    expect((await readLayerDocument(folder)).locked).toEqual(['output', 'draft-10-18', 'remarks'])
+    // Saving the text keeps the locks.
+    await save(folder, (text) => text.replace('A note on two.', 'Another.'))
+    expect((await readLayerDocument(folder)).locked).toEqual(['output', 'draft-10-18', 'remarks'])
+    for (const layer of ['output', 'draft-10-18', 'remarks']) await setLayerLocked(folder, layer, false, null, store)
+    expect(await read(folder, 'Eras.md')).not.toContain('locked-layers')
+  })
+
   it('keeps saved views in .verdandi', async () => {
     const folder = await document()
     expect(await readViews(folder)).toEqual([])
@@ -244,5 +270,202 @@ describe('converting a one-file document', () => {
     expect(await readdir(path.join(converted.folder, ORIGINAL_DIR))).toEqual(['outline'])
     expect(await undoConversion(converted.folder, trash)).toBe(target)
     expect(await readFile(target, 'utf8')).toBe('# A\ntext\n')
+  })
+})
+
+describe('a layer that is a text of its own', () => {
+  const DRAFT = 'Before it all.\n\n## A rough start\n\nOne.\n\n## Two\n\nTwo, roughly.\n\n## Two\n\nAgain.\n'
+  const main = MAIN.replace('  - {name: outline, kind: list}\n', '  - {name: outline, kind: list}\n  - {name: draft, kind: prose}\n')
+  const files = { 'Eras.md': main, 'Eras - Draft.md': DRAFT }
+  const names = ['notes', 'outline', 'draft']
+  const unlinked = async () => {
+    const folder = await document(files)
+    await changeLayers(folder, { change: 'draft', whole: true }, await backups(), trash)
+    return folder
+  }
+
+  it('is unlinked and linked by the main file alone', async () => {
+    const folder = await document(files)
+    expect((await readLayerDocument(folder)).strays?.length).toBeGreaterThan(0)
+    await changeLayers(folder, { change: 'draft', whole: true }, await backups(), trash)
+    expect(await read(folder, 'Eras.md')).toBe(main.replace('{name: draft, kind: prose}', '{name: draft, kind: prose, structure: whole}'))
+    expect(await read(folder, 'Eras - Draft.md')).toBe(DRAFT)
+    const opened = await readLayerDocument(folder)
+    expect(opened.strays).toEqual([])
+    expect(opened.layers?.map((layer) => layer.whole)).toEqual([undefined, undefined, true])
+    // Changing its kind keeps it unlinked.
+    await changeLayers(folder, { change: 'draft', kind: 'list' }, await backups(), trash)
+    expect((await readLayerDocument(folder)).layers?.[2]).toMatchObject({ kind: 'list', whole: true })
+    await changeLayers(folder, { change: 'draft', kind: 'prose' }, await backups(), trash)
+    await changeLayers(folder, { change: 'draft', whole: false }, await backups(), trash)
+    expect(await read(folder, 'Eras.md')).toBe(main)
+  })
+
+  it('is read in one piece, and the other layers still by section', async () => {
+    const sections = splitSections((await readLayerDocument(await unlinked())).text, names)
+    expect(sections.map((section) => section.title)).toEqual([null, 'One', 'Two'])
+    expect(sections[0].layers.draft).toBe(DRAFT.trim())
+    expect(sections[2].layers).toEqual({ notes: 'A note on two.' })
+  })
+
+  it('keeps its headings and order through edits, and through changes to the sections', async () => {
+    const folder = await unlinked()
+    await save(folder, (text) => text.replace('Two, roughly.', 'Two, better.').replace('section: Two ', 'section: Zwei '))
+    expect(await read(folder, 'Eras - Draft.md')).toBe(DRAFT.replace('Two, roughly.', 'Two, better.'))
+    expect(await read(folder, 'Eras.md')).toContain('## Zwei')
+    expect(await read(folder, 'Eras - Notes.md')).toContain('## Zwei')
+    const before = await mtime(folder, 'Eras - Draft.md')
+    await save(folder, (text) => text.replace('First.', 'First, changed.'))
+    expect(await mtime(folder, 'Eras - Draft.md')).toBe(before)
+  })
+
+  it('has a place when nothing comes before the first section, and can start empty', async () => {
+    const folder = await document({ 'Eras.md': main.replace('# Eras\n\n', '').replace('kind: prose}\nsections', 'kind: prose, structure: whole}\nsections'), 'Eras - Notes.md': '' })
+    const opened = await readLayerDocument(folder)
+    expect(opened.text.startsWith('\n<!-- section: One')).toBe(true)
+    await save(folder, (text) => `::: draft\n## Mine\n\nNew.\n:::${text}`)
+    expect(await read(folder, 'Eras - Draft.md')).toBe('## Mine\n\nNew.\n')
+  })
+
+  it('takes in a restored version from when it was in sections, losing nothing', async () => {
+    const folder = await unlinked()
+    const result = await save(folder, (text) => text.replace(/::: draft[\s\S]*?\n:::/, '').replace('First.', 'First.\n\n::: draft\nRough.\n:::'))
+    expect(await read(folder, 'Eras - Draft.md')).toBe('## One\n\nRough.\n')
+    expect(splitSections(result.text ?? '', names)[0].layers.draft).toBe('## One\n\nRough.')
+  })
+})
+
+describe('a whole document', () => {
+  const WHOLE = '---\nverdandi: document\nstructure: whole\nlayers:\n  - {name: draft, kind: prose}\nsections:\n  Old: {status: draft}\n---\n# Eras\n\n## Finished heading\n\nText.\n'
+  const DRAFT = '## A rough start\n\nOne.\n\n## Another\n\nTwo.\n'
+  const files = { 'Eras.md': WHOLE, 'Eras - Notes.md': '', 'Eras - Draft.md': DRAFT }
+
+  it('shows each file in full, whatever its headings, and leaves untouched files alone', async () => {
+    const folder = await document(files)
+    const opened = await readLayerDocument(folder)
+    expect(opened.structure).toBe('whole')
+    expect(opened.strays).toEqual([])
+    expect(opened.orphanFields).toEqual([])
+    const sections = splitSections(opened.text, ['draft', 'notes'])
+    expect(sections).toHaveLength(1)
+    expect(sections[0]).toMatchObject({ title: 'Eras', id: 'whole', output: '# Eras\n\n## Finished heading\n\nText.' })
+    expect(sections[0].layers.draft).toBe(DRAFT.trim())
+    const result = await save(folder, (text) => text.replace('Text.', 'Text, changed.'))
+    expect(result.text).toBeUndefined()
+    expect(await read(folder, 'Eras.md')).toBe(WHOLE.replace('Text.', 'Text, changed.'))
+    expect(await read(folder, 'Eras - Draft.md')).toBe(DRAFT)
+  })
+
+  it('saves a change that only reorders a layer', async () => {
+    const folder = await document(files)
+    const turned = '## Another\n\nTwo.\n\n## A rough start\n\nOne.'
+    await save(folder, (text) => text.replace(DRAFT.trim(), turned))
+    expect(await read(folder, 'Eras - Draft.md')).toBe(`${turned}\n`)
+  })
+
+  it('switches type by its frontmatter alone, and back', async () => {
+    const folder = await document({ 'Eras - Notes.md': '## Two\n\nA note.\n\n## Elsewhere\n\nKept.\n' })
+    await changeLayers(folder, { structure: 'whole' }, await backups(), trash)
+    expect(await read(folder, 'Eras.md')).toBe(MAIN.replace('verdandi: document\n', 'verdandi: document\n').replace('---\n# Eras', 'structure: whole\n---\n# Eras'))
+    expect((await readLayerDocument(folder)).text).toContain('## Elsewhere')
+    await changeLayers(folder, { structure: 'sections' }, await backups(), trash)
+    expect(await read(folder, 'Eras.md')).toBe(MAIN)
+    expect((await readLayerDocument(folder)).strays).toEqual([{ layer: 'notes', name: 'Elsewhere' }])
+  })
+
+  it('becomes one article in one step, with its marks at the top, and its files untouched until then', async () => {
+    const folder = await document({ 'Eras - Notes.md': '## Two\n\nA note.\n' })
+    const store = await backups()
+    const before = await readLayerDocument(folder)
+    expect(before.trackUnits).toBeUndefined()
+    await changeLayers(folder, { article: { lock: 'notes' } }, store, trash)
+    const article = MAIN.replace('---\n# Eras', 'structure: whole\nlocked-layers: [notes]\ntrack-units: true\n---\n# Eras')
+    expect(await read(folder, 'Eras.md')).toBe(article)
+    expect(await read(folder, 'Eras - Notes.md')).toBe('## Two\n\nA note.\n')
+    const opened = await readLayerDocument(folder)
+    expect(opened).toMatchObject({ trackUnits: true, structure: 'whole', locked: ['notes'], fields: { whole: {} } })
+
+    const marked = await setSectionFields(folder, 'whole', { set: { reading: 'reduce', status: 'done', done: '2027-02-03' }, remove: [] }, opened.mtimeMs, store)
+    expect(marked.fields).toEqual({ reading: 'reduce', status: 'done', done: '2027-02-03' })
+    expect(await read(folder, 'Eras.md')).toBe(article.replace('track-units: true\n', 'track-units: true\nreading: reduce\nstatus: done\ndone: 2027-02-03\n'))
+    // Text saved afterwards keeps the marks.
+    await save(folder, (text) => text.replace('First.', 'First, mine.'))
+    expect((await readLayerDocument(folder)).fields).toEqual({ whole: { reading: 'reduce', status: 'done', done: '2027-02-03' } })
+    // The sidebar's listing has them, and says which of its files are documents.
+    await writeFile(path.join(path.dirname(folder), 'Loose.md'), 'A plain file.\n')
+    expect(await readFolder(path.dirname(folder))).toEqual({
+      folders: [], files: ['Eras', 'Loose.md'], documents: ['Eras'], articles: { Eras: { reading: 'reduce', status: 'done', done: '2027-02-03' } },
+    })
+
+    const cleared = await setSectionFields(folder, 'whole', { set: {}, remove: ['reading', 'status', 'done'] }, null, store)
+    expect(cleared.fields).toEqual({})
+    expect(await read(folder, 'Eras.md')).toBe(article.replace('First.', 'First, mine.'))
+  })
+
+  it('changes only an article’s marks, and shows a status of the writer’s own only when tracked', async () => {
+    const main = WHOLE.replace('structure: whole\n', 'structure: whole\ntitle: Eras\nstatus: published\n')
+    const folder = await document({ ...files, 'Eras.md': main })
+    const store = await backups()
+    expect((await readLayerDocument(folder)).fields).toEqual({})
+    expect((await readFolder(path.dirname(folder))).articles).toBeUndefined()
+    await expect(setSectionFields(folder, 'whole', { set: { tags: ['x'] }, remove: [] }, null, store)).rejects.toThrow(/Only an article’s marks/)
+    expect(await read(folder, 'Eras.md')).toBe(main)
+    await changeLayers(folder, { article: { lock: null } }, store, trash)
+    expect(await readLayerDocument(folder)).toMatchObject({ fields: { whole: { status: 'published' } }, locked: [] })
+    await expect(changeLayers(folder, { article: { lock: 'nope' } }, store, trash)).rejects.toThrow(/no layer called/)
+  })
+
+  it('takes a restored version that had sections as one text, headings and all', async () => {
+    const folder = await document(files)
+    const result = await save(folder, () => `${sectionMarkerLine('One', { id: 'a1', heading: true })}\nFirst.\n\n::: draft\nRough.\n:::\n${sectionMarkerLine('Two', { id: 'a2', heading: true })}\nSecond.`)
+    expect(await read(folder, 'Eras.md')).toContain('---\n## One\n\nFirst.\n\n## Two\n\nSecond.\n')
+    expect(await read(folder, 'Eras - Draft.md')).toBe('## One\n\nRough.\n')
+    expect(splitSections(result.text ?? '', ['draft', 'notes'])).toHaveLength(1)
+  })
+
+  it('takes a restored version from when it was whole back into sections', async () => {
+    const folder = await document()
+    const result = await save(folder, () => `${sectionMarkerLine('Eras', { id: 'whole' })}\n# Eras\n\n## One\n\nFirst, whole.\n\n## Three\n\nNew.`)
+    expect(await read(folder, 'Eras.md')).toContain('---\n# Eras\n\n## One\n\nFirst, whole.\n\n## Three\n\nNew.\n')
+    expect(splitSections(result.text ?? '', ['notes']).map((section) => section.title)).toEqual(expect.arrayContaining(['One', 'Three']))
+    expect(result.text).not.toContain('{#whole}')
+  })
+})
+
+describe('comments', () => {
+  const table = (row: string) => `\n## Comments\n\n| # | Text | Comment |\n|---|---|---|\n${row}\n`
+
+  it('are read from each file, are not a section, and survive a save that does not mention them', async () => {
+    const main = MAIN.replace('First.', '==First==[c1].') + table('| c1 | First | Why first? |')
+    const folder = await document({ 'Eras.md': main })
+    const opened = await readLayerDocument(folder)
+    expect(opened.text).not.toContain('Comments')
+    expect(opened.comments?.output).toEqual([{ id: 'c1', quote: 'First', text: 'Why first?' }])
+    await save(folder, (text) => text)
+    expect(await read(folder, 'Eras.md')).toBe(main)
+    await save(folder, (text) => text.replace('Second.', 'Second, now.'))
+    expect(await read(folder, 'Eras.md')).toBe(main.replace('Second.', 'Second, now.'))
+  })
+
+  it('are written to the file of the layer they are in, in either type', async () => {
+    for (const structure of ['sections', 'whole'] as const) {
+      const folder = await document()
+      await changeLayers(folder, { structure }, await backups(), trash)
+      const before = await readLayerDocument(folder)
+      const mainBefore = await read(folder, 'Eras.md')
+      const write = async (text: string, comments: NonNullable<typeof before.comments>) => {
+        const { mtimeMs } = await readLayerDocument(folder)
+        expect((await writeLayerDocument(folder, { path: folder, text, format: before.format, expectedMtimeMs: mtimeMs, comments }, await backups())).ok).toBe(true)
+      }
+      const marked = before.text.replace('A note on two.', 'A ==note==[c1] on two.')
+      await write(marked, { notes: [{ id: 'c1', quote: 'note', text: 'Expand' }] })
+      expect(await read(folder, 'Eras - Notes.md')).toBe(`About the book.\n\n## Two\n\nA ==note==[c1] on two.\n${table('| c1 | note | Expand |')}`)
+      expect(await read(folder, 'Eras.md')).toBe(mainBefore)
+      // Only the comment changes; then it goes, table and all.
+      await write(marked, { notes: [{ id: 'c1', quote: 'note', text: 'Cut' }] })
+      expect(await read(folder, 'Eras - Notes.md')).toContain('| c1 | note | Cut |')
+      await write(before.text, {})
+      expect(await read(folder, 'Eras - Notes.md')).toBe('About the book.\n\n## Two\n\nA note on two.\n')
+    }
   })
 })

@@ -28,8 +28,10 @@ export interface ChatTurn {
 /** A saved chat as the history list shows it. */
 export interface ChatSummary {
   id: string
-  /** The first message, shortened. */
+  /** What the chat is called: its name, else a short form of its first message. */
   title: string
+  /** The model's summary of the first message, once it has written one. */
+  name?: string | null
   createdAt: string
   updatedAt: string
   /** User messages in it. */
@@ -51,21 +53,63 @@ export function validChatId(id: string): boolean {
   return /^[a-z0-9-]{8,64}$/.test(id)
 }
 
-/** The first message on one line, cut at a word. */
-export function chatTitle(turns: readonly ChatTurn[]): string {
-  const first = turns.find((turn) => turn.role === 'user')?.text.replace(/\s+/g, ' ').trim() ?? ''
-  if (!first) return 'New chat'
-  if (first.length <= 60) return first
-  const cut = first.slice(0, 60)
-  const space = cut.lastIndexOf(' ')
-  return `${space > 36 ? cut.slice(0, space) : cut}…`
+const SMALL_WORDS = new Set('a an and as at but by for from in into nor of on or per so the to up via vs with yet'.split(' '))
+
+/** Title case: every word but the small ones inside it. Capitals already there, and file names, stay as they are. */
+export function titleCase(text: string): string {
+  const words = text.trim().split(/\s+/)
+  return words.map((word, index) => {
+    if (/^\S+\.\w+$/.test(word)) return word
+    const edge = index === 0 || index === words.length - 1 || /[:?!.]$/.test(words[index - 1])
+    if (!edge && SMALL_WORDS.has(word.toLowerCase())) return word.toLowerCase()
+    return word.replace(/(^[^\p{L}\p{N}]*|-)(\p{Ll})/gu, (_match, before: string, letter: string) => before + letter.toUpperCase())
+  }).join(' ')
+}
+
+/** Openings that say nothing about what a chat is about. */
+const FILLER = /^(?:(?:hi|hey|hello|ok|okay|so|please|also)\b[,.!]?|(?:can|could|would|will) you\b|help me(?: to)?\b|i(?:['’]d like| would like| want| need) (?:you )?to\b|let['’]s\b)\s+/i
+
+/** A title made from a message without a model: its first clause, without the pleasantries, in title case. */
+export function shortTitle(message: string): string {
+  let text = message.replace(/\s+/g, ' ').replace(/…$/, '').trim()
+  while (FILLER.test(text)) text = text.replace(FILLER, '')
+  const clause = /^(.+?)(?:[.?!,;:](?=\s|$)|\s[—–-]\s)/.exec(text)?.[1]
+  if (clause && clause.split(' ').length >= 3) text = clause
+  let words = text.replace(/[.?!,;:]+$/, '').split(' ')
+  if (words.length > 8) {
+    words = words.slice(0, 8)
+    // Not ending on a word that leads into the next.
+    while (words.length > 1 && (SMALL_WORDS.has(words[words.length - 1].toLowerCase()) || /^(?:this|that|these|those|my|your|his|her|its|our|their|is|are)$/i.test(words[words.length - 1]))) words.pop()
+  }
+  return titleCase(words.join(' ').slice(0, 60)) || 'New Chat'
+}
+
+const firstMessage = (turns: readonly ChatTurn[]) => turns.find((turn) => turn.role === 'user')?.text ?? ''
+
+/** What a chat is called: the name the model gave it, else one made from its first message. */
+export function chatTitle(turns: readonly ChatTurn[], name?: string | null): string {
+  return name || shortTitle(firstMessage(turns))
+}
+
+/** The first message, when it is long enough to be worth summarizing. */
+export function messageToName(turns: readonly ChatTurn[]): string | null {
+  const message = firstMessage(turns).trim()
+  return message.split(/\s+/).length > 4 ? message : null
+}
+
+/** A model's reply as a title, or null if it is not one (a refusal, an answer, nothing). */
+export function nameFromReply(reply: string): string | null {
+  const line = reply.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, '').split('\n').map((item) => item.trim()).find(Boolean) ?? ''
+  const name = line.replace(/^#+\s*/, '').replace(/^\**title:?\**:?\s*/i, '').replace(/^["“'*_]+|["”'*_.]+$/g, '').trim()
+  return name && name.length <= 80 && name.split(/\s+/).length <= 12 ? titleCase(name) : null
 }
 
 /** The summary of a chat, from its turns. */
-export function summarize(chat: Pick<SavedChat, 'id' | 'createdAt' | 'updatedAt' | 'turns'>): ChatSummary {
+export function summarize(chat: Pick<SavedChat, 'id' | 'name' | 'createdAt' | 'updatedAt' | 'turns'>): ChatSummary {
   return {
     id: chat.id,
-    title: chatTitle(chat.turns),
+    title: chatTitle(chat.turns, chat.name),
+    name: chat.name ?? null,
     createdAt: chat.createdAt,
     updatedAt: chat.updatedAt,
     messages: chat.turns.filter((turn) => turn.role === 'user').length,

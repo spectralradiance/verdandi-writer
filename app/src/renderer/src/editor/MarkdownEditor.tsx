@@ -7,7 +7,9 @@ import { drawSelection, dropCursor, EditorView, type KeyBinding, keymap, placeho
 import { type Ref, useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 
 import { isSingleWord, matchCase, sentenceAround, wordAt } from '../../../shared/text'
+import { commentMarks } from '../../../shared/comments'
 import { toggleWrap } from './commands'
+import { commentHighlights, commentRange, hideCommentMarks } from './comments'
 import { markSpeech, speechExtension } from './speechMark'
 import { findExtension, type FindQuery, type FindResult, findStep, replaceEvery, replaceStep, setFindQuery } from './find'
 import { documentTitle } from './documentTitle'
@@ -42,8 +44,11 @@ export interface MarkdownEditorHandle {
   /** Replaces the selection, or the word at the cursor, matching its capitalization. */
   replaceWord(replacement: string): boolean
   getSelection(): string
-  /** Replaces the whole document as one undoable change (only the part that differs is touched). */
-  replaceAll(text: string): void
+  /**
+   * Replaces the whole document as one undoable change (only the part that differs is touched).
+   * False when it was refused, as a section grid does for a change to a locked layer.
+   */
+  replaceAll(text: string): boolean
   /** The 1-based line the cursor is on. */
   cursorLine(): number
   /** Shows the edits that would turn the text into `text` as suggestions to accept or reject; returns how many. */
@@ -77,11 +82,36 @@ export interface MarkdownEditorHandle {
    * What to read aloud (a section grid only): one layer's text in each section in view, and
    * where to start. `from` continues in that layer from that place; without it, reading
    * starts at the selection in the focused layer if it is on screen, else at the top of the
-   * screen in the main layer.
+   * screen in the main layer. `start.end` is where that selection ends.
    */
-  speechRows?(from?: SpeechPlace | null): { kind: string; rows: { id: number; text: string }[]; start: { id: number; offset: number } | null }
+  speechRows?(from?: SpeechPlace | null): { kind: string; rows: { id: number; text: string }[]; start: { id: number; offset: number; end?: number } | null }
+  /**
+   * Marks the selection (or the cursor's paragraph) for a comment. An editor of its own takes the
+   * id; a section grid asks for one in the layer it is in. Returns where it went, or why it could not.
+   */
+  addComment?(id: string | ((layer: string) => string)): { layer: string; id: string } | { error: string }
+  /** Takes a comment's marks out of a layer's text (a section grid only). */
+  unmarkComment?(layer: string, id: string): void
+  /** Selects a comment's words and scrolls to them; the layer is a section grid's. */
+  showComment?(id: string, layer?: string): void
+  /** The layer and section being worked in (a section grid only). */
+  place?(): WorkingPlace | null
   /** Highlights a sentence in one layer of a section (a section grid only), or clears it (null). */
   markSpeechIn?(place: { id: number; kind: string } | null, range: { from: number; to: number } | null): void
+}
+
+/** The layer and section being worked in: where the cursor last was, else the main layer of the section on screen. */
+export interface WorkingPlace {
+  /** The layer: `output` is the text itself. */
+  kind: string
+  /** The section's name; null for the text before the first section. */
+  title: string | null
+  /** What the section has in each layer that has anything, the text first. */
+  cells: { kind: string; text: string }[]
+  /** The layer through the whole document, each section's part under its name. */
+  whole: string
+  /** The document is one text with no sections, so the section is all of it. */
+  entire?: boolean
 }
 
 /** A place to read aloud from: an offset in one layer of a section. */
@@ -140,6 +170,10 @@ interface MarkdownEditorProps {
   readOnly?: boolean
   /** Reading mode: not editable either, but switched on and off in place. */
   reading?: boolean
+  /** A locked layer: like read-only (the cursor and selecting still work), but switched on and off in place. */
+  locked?: boolean
+  /** The words with a comment were clicked. */
+  onOpenComment?: (id: string) => void
 }
 
 const noop = () => {}
@@ -150,16 +184,17 @@ const noop = () => {}
  */
 export function MarkdownEditor({
   ref, path, imageFolder, initialText, placeholder, title = '', live, focusMode, notesView = 'all', onShowNotes, onDocChanged, onSave, onBlur, onFocus, onSelectWord,
-  variant = 'document', extraKeys, onChanges, readOnly = false, reading = false,
+  variant = 'document', extraKeys, onChanges, readOnly = false, reading = false, locked = false, onOpenComment,
 }: MarkdownEditorProps) {
   const container = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
-  const [compartments] = useState(() => ({ live: new Compartment(), focus: new Compartment(), notes: new Compartment(), title: new Compartment(), reading: new Compartment(), placeholder: new Compartment() }))
+  const [compartments] = useState(() => ({ live: new Compartment(), focus: new Compartment(), notes: new Compartment(), title: new Compartment(), reading: new Compartment(), locked: new Compartment(), placeholder: new Compartment() }))
   const handleDocChanged = useEffectEvent(onDocChanged)
   const handleSave = useEffectEvent(onSave)
   const handleBlur = useEffectEvent(onBlur)
   const handleFocus = useEffectEvent(onFocus ?? noop)
   const handleSelectWord = useEffectEvent((word: WordInContext) => onSelectWord?.(word))
+  const handleOpenComment = useEffectEvent((id: string) => onOpenComment?.(id))
   const handleShowNotes = useEffectEvent(onShowNotes ?? noop)
   const handleChanges = useEffectEvent((changes: ChangeSet, text: string) => onChanges?.(changes, text))
   // Read through a ref so the bindings can change without rebuilding the editor.
@@ -190,7 +225,7 @@ export function MarkdownEditor({
     replaceWord: (replacement) => {
       const editor = view.current
       const found = editor ? wordInContext(editor.state) : null
-      if (!editor || !found) return false
+      if (!editor || !found || editor.state.readOnly) return false
       const insert = matchCase(found.word, replacement)
       editor.dispatch({
         changes: { from: found.from, to: found.to, insert },
@@ -207,12 +242,13 @@ export function MarkdownEditor({
     },
     replaceAll: (text) => {
       const editor = view.current
-      if (!editor) return
+      if (!editor) return false
       editor.dispatch({
         changes: minimalChange(editor.state.doc.toString(), text),
         userEvent: 'input.replace',
         scrollIntoView: true,
       })
+      return true
     },
     sync: (text) => {
       const editor = view.current
@@ -245,6 +281,26 @@ export function MarkdownEditor({
       const anchor = Math.min(from, length)
       editor.dispatch({ selection: { anchor, head: Math.min(to, length) }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) })
     },
+    addComment: (id) => {
+      const editor = view.current
+      if (!editor || editor.state.readOnly || typeof id !== 'string') return { error: 'This text can’t be edited.' }
+      const range = commentRange(editor.state)
+      if ('error' in range) return range
+      editor.dispatch({
+        changes: [{ from: range.from, insert: '==' }, { from: range.to, insert: `==[${id}]` }],
+        selection: { anchor: range.to + 4 + id.length + 2 },
+        userEvent: 'input',
+      })
+      return { layer: '', id }
+    },
+    showComment: (id) => {
+      const editor = view.current
+      const match = editor && [...editor.state.doc.toString().matchAll(commentMarks())].find((item) => item[2] === id)
+      if (!editor || !match) return
+      const from = match.index + 2
+      editor.dispatch({ selection: { anchor: from, head: from + match[1].length }, effects: EditorView.scrollIntoView(from, { y: 'center' }) })
+      editor.focus()
+    },
     markSpeech: (range) => {
       if (view.current) markSpeech(view.current, range)
     },
@@ -270,6 +326,8 @@ export function MarkdownEditor({
       extensions: [
         documentPath.of(path),
         imageFolderFacet.of(imageFolder ?? ''),
+        // Before the fixed setting: the first one given is the one that counts.
+        compartments.locked.of([]),
         EditorState.readOnly.of(readOnly),
         history(),
         drawSelection(),
@@ -287,6 +345,7 @@ export function MarkdownEditor({
         compartments.reading.of([]),
         notesBlocks,
         suggestions,
+        commentHighlights((id) => handleOpenComment(id)),
         editorTheme,
         variant === 'cell' ? cellTheme : [],
         // The keys are fixed when the editor is made; what they run is read when pressed.
@@ -356,7 +415,7 @@ export function MarkdownEditor({
   }, [placeholder, compartments, path, initialText])
 
   useLayoutEffect(() => {
-    view.current?.dispatch({ effects: compartments.live.reconfigure(live ? livePreview : []) })
+    view.current?.dispatch({ effects: compartments.live.reconfigure(live ? [livePreview, hideCommentMarks.of(true)] : []) })
   }, [live, compartments, path, initialText])
 
   useLayoutEffect(() => {
@@ -370,6 +429,10 @@ export function MarkdownEditor({
     if (reading && editor.hasFocus) editor.contentDOM.blur()
     editor.dispatch({ effects: compartments.reading.reconfigure(reading ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []) })
   }, [reading, compartments, path, initialText])
+
+  useLayoutEffect(() => {
+    view.current?.dispatch({ effects: compartments.locked.reconfigure(locked ? EditorState.readOnly.of(true) : []) })
+  }, [locked, compartments, path, initialText])
 
   useLayoutEffect(() => {
     view.current?.dispatch({ effects: compartments.focus.reconfigure(focusMode ? focusModeExtension : []) })

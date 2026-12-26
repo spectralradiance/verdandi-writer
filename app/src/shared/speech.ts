@@ -5,6 +5,12 @@
 
 import { sentenceRanges } from '@norn-apps/speech'
 
+import { tablesIn } from './tables'
+
+/** The quiet after a table's cell, and after the last one in its row, in milliseconds at normal speed. */
+export const CELL_PAUSE = 300
+export const ROW_PAUSE = 600
+
 export interface SpeechSegment {
   /** The section's row. */
   row: number
@@ -13,22 +19,45 @@ export interface SpeechSegment {
   end: number
   /** What is said: the piece without its Markdown, whitespace evened out. */
   text: string
+  /** Quiet to leave after it, in milliseconds at normal speed, beyond what the voice leaves. */
+  pause?: number
 }
 
 const blank = (match: string) => match.replace(/[^\n]/g, ' ')
 
+/** The text with what is between its tables' cells turned into spaces, and the line breaks and escapes in them. */
+function cellsOnly(markdown: string): string {
+  let text = ''
+  let at = 0
+  for (const table of tablesIn(markdown)) {
+    text += markdown.slice(at, table.from)
+    at = table.from
+    for (const cell of table.rows.flat()) {
+      text += blank(markdown.slice(at, cell.from))
+      text += markdown.slice(cell.from, cell.to).replace(/<br\s*\/?>/gi, blank).replace(/\\(?=\|)/g, ' ')
+      at = cell.to
+    }
+    text += blank(markdown.slice(at, table.to))
+    at = table.to
+  }
+  return text + markdown.slice(at)
+}
+
 /**
  * The text with everything not to be said turned into spaces (line breaks kept), so it
  * is as long as the Markdown and offsets carry over: comments, images, link targets,
- * emphasis and code marks, heading, quote and list markers, and block fences.
+ * emphasis and code marks, heading, quote and list markers, block fences, and a table's
+ * lines (only its cells are said).
  */
 export function speakableText(markdown: string): string {
-  return markdown
+  return cellsOnly(markdown)
     .replace(/<!--[\s\S]*?-->/g, blank)
     .replace(/!\[\[[^\]\n]*\]\]/g, blank)
     .replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, blank)
     .replace(/^[ \t]*:::.*$/gm, blank)
     .replace(/\[\^[^\]\n]+\]/g, blank)
+    // The marks around words with a comment, and its number.
+    .replace(/==\[c\d+\]|==/g, blank)
     // [[target|label]] says the label; [[target]] the target.
     .replace(/\[\[([^\]|\n]*)\|([^\]\n]*)\]\]/g, (_match, target: string, label: string) => `${blank(`[[${target}|`)}${label}  `)
     .replace(/\[\[([^\]\n]*)\]\]/g, (_match, target: string) => `  ${target}  `)
@@ -41,6 +70,7 @@ export function speakableText(markdown: string): string {
 /**
  * A section's pieces, in order. Blocks (paragraphs, headings, list items, quotes) are
  * split apart first, so a heading or a list item without a full stop is a piece of its own.
+ * So is each cell of a table, with a pause after it.
  */
 export function speechSegments(row: number, markdown: string, lang?: string): SpeechSegment[] {
   const text = speakableText(markdown)
@@ -58,10 +88,27 @@ export function speechSegments(row: number, markdown: string, lang?: string): Sp
       if (/[\p{L}\p{N}]/u.test(said)) segments.push({ row, start: s, end: e, text: said })
     }
   }
-  for (let match = blockStart.exec(markdown); match; match = blockStart.exec(markdown)) {
-    addBlock(from, match.index)
-    from = match.index + match[0].length
+  const addText = (end: number) => {
+    blockStart.lastIndex = from
+    for (let match = blockStart.exec(markdown); match && match.index < end; match = blockStart.exec(markdown)) {
+      addBlock(from, match.index)
+      from = Math.min(end, match.index + match[0].length)
+    }
+    addBlock(from, end)
   }
-  addBlock(from, text.length)
+  for (const table of tablesIn(markdown)) {
+    if (table.from > from) addText(table.from)
+    for (const cells of table.rows) {
+      const before = segments.length
+      for (const cell of cells) {
+        const count = segments.length
+        addBlock(cell.from, cell.to)
+        if (segments.length > count) segments[segments.length - 1].pause = CELL_PAUSE
+      }
+      if (segments.length > before) segments[segments.length - 1].pause = ROW_PAUSE
+    }
+    from = table.to
+  }
+  addText(text.length)
   return segments
 }

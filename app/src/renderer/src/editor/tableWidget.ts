@@ -1,5 +1,7 @@
 import { EditorView, WidgetType } from '@codemirror/view'
 
+import { rowCells, tablesIn } from '../../../shared/tables'
+
 export type Alignment = 'left' | 'center' | 'right' | null
 
 export interface ParsedTable {
@@ -10,29 +12,7 @@ export interface ParsedTable {
 
 /** Splits a GFM table row on unescaped pipes outside inline code. */
 export function splitRow(line: string): string[] {
-  let text = line.trim()
-  if (text.startsWith('|')) text = text.slice(1)
-  if (text.endsWith('|') && !text.endsWith('\\|')) text = text.slice(0, -1)
-  const cells: string[] = []
-  let current = ''
-  let inCode = false
-  for (let index = 0; index < text.length; index += 1) {
-    const char = text[index]
-    if (char === '\\' && text[index + 1] === '|') {
-      current += '|'
-      index += 1
-    } else if (char === '`') {
-      inCode = !inCode
-      current += char
-    } else if (char === '|' && !inCode) {
-      cells.push(current.trim())
-      current = ''
-    } else {
-      current += char
-    }
-  }
-  cells.push(current.trim())
-  return cells
+  return rowCells(line).map((cell) => line.slice(cell.from, cell.to).replace(/\\\|/g, '|'))
 }
 
 function alignment(cell: string): Alignment {
@@ -108,31 +88,60 @@ function renderInline(text: string, parent: HTMLElement): void {
 
 export class TableWidget extends WidgetType {
   readonly source: string
+  /** Where in the source is being read aloud: its cell is highlighted. */
+  readonly speaking: number | null
 
-  constructor(source: string) {
+  constructor(source: string, speaking: number | null = null) {
     super()
     this.source = source
+    this.speaking = speaking
   }
 
   eq(other: TableWidget): boolean {
-    return other.source === this.source
+    return other.source === this.source && other.speaking === this.speaking
+  }
+
+  /** The cell drawn for a place in the source: the last one starting at or before it. */
+  private cellAt(dom: HTMLElement, offset: number): HTMLElement | null {
+    return [...dom.querySelectorAll<HTMLElement>('[data-from]')].findLast((cell) => Number(cell.dataset.from) <= offset) ?? null
+  }
+
+  private markSpeaking(dom: HTMLElement): void {
+    dom.querySelector('.cm-speech')?.classList.remove('cm-speech')
+    if (this.speaking !== null) this.cellAt(dom, this.speaking)?.classList.add('cm-speech')
+  }
+
+  /** Another cell being read only moves the highlight. */
+  updateDOM(dom: HTMLElement): boolean {
+    if (dom.dataset.source !== this.source) return false
+    this.markSpeaking(dom)
+    return true
+  }
+
+  /** So the cell being read is what is scrolled into view, not the top of its table. */
+  coordsAt(dom: HTMLElement, offset: number) {
+    return this.cellAt(dom, offset)?.getBoundingClientRect() ?? null
   }
 
   toDOM(view: EditorView): HTMLElement {
     const parsed = parseTable(this.source)
     const { header, alignments, rows } = parsed
     const unwrapped = unwrappedColumns(parsed)
+    const places = tablesIn(this.source)[0]?.rows ?? []
     const wrapper = document.createElement('div')
     wrapper.className = 'cm-md-table-wrap'
+    wrapper.dataset.source = this.source
     wrapper.title = 'Click to edit the table source'
     const table = document.createElement('table')
     table.className = 'cm-md-table'
 
-    const addCell = (row: HTMLTableRowElement, tag: 'th' | 'td', text: string, column: number) => {
+    const addCell = (row: HTMLTableRowElement, tag: 'th' | 'td', text: string, column: number, line: number) => {
       const cell = document.createElement(tag)
       const align = alignments[column]
       if (align) cell.style.textAlign = align
       if (unwrapped[column]) cell.classList.add('cm-md-cell-nowrap')
+      const place = places[line]?.[column]
+      if (place) cell.dataset.from = String(place.from)
       renderInline(text, cell)
       row.append(cell)
     }
@@ -140,20 +149,23 @@ export class TableWidget extends WidgetType {
     // A header row with nothing in it (`| | |`, a common way to lay out verse in columns) is left out.
     if (header.some((text) => text.trim() !== '')) {
       const head = table.createTHead().insertRow()
-      header.forEach((text, column) => addCell(head, 'th', text, column))
+      header.forEach((text, column) => addCell(head, 'th', text, column, 0))
     } else {
       table.classList.add('cm-md-table-headless')
     }
     const body = table.createTBody()
-    for (const cells of rows) {
+    for (const [index, cells] of rows.entries()) {
       const row = body.insertRow()
-      header.forEach((_, column) => addCell(row, 'td', cells[column] ?? '', column))
+      header.forEach((_, column) => addCell(row, 'td', cells[column] ?? '', column, index + 1))
     }
     wrapper.append(table)
+    this.markSpeaking(wrapper)
 
     wrapper.addEventListener('mousedown', (event) => {
       event.preventDefault()
-      view.dispatch({ selection: { anchor: view.posAtDOM(wrapper) } })
+      // The cursor goes to the cell clicked.
+      const cell = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-from]') : null
+      view.dispatch({ selection: { anchor: view.posAtDOM(wrapper) + Number(cell?.dataset.from ?? 0) } })
       view.focus()
     })
     return wrapper

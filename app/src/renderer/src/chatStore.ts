@@ -1,5 +1,5 @@
 import type { AiContentBlock, AiEvent, AiMessage, AiRunRequest } from '../../shared/ai'
-import type { ChatTurn, SavedChat } from '../../shared/chat'
+import { type ChatTurn, messageToName, nameFromReply, type SavedChat } from '../../shared/chat'
 import { AGENT_TOOLS, type AgentHost, AgentToolbox } from './agentTools'
 import { readPref, writePref } from './prefs'
 import { errorMessage } from './target'
@@ -10,6 +10,8 @@ export interface ChatState {
   /** Names the chat's file in the history; a new one for each new chat. */
   id: string
   createdAt: string
+  /** The model's summary of the first message; null until it has written one. */
+  name: string | null
   /** The model profile the chat uses; null until one is chosen. Saved with the chat. */
   profileId: string | null
   turns: ChatTurn[]
@@ -34,7 +36,7 @@ function newChatId(): string {
 }
 
 function emptyChat(): ChatState {
-  return { id: newChatId(), createdAt: new Date().toISOString(), profileId: readPref(CHAT_MODEL_PREF), turns: [], busy: false, saves: 0 }
+  return { id: newChatId(), createdAt: new Date().toISOString(), name: null, profileId: readPref(CHAT_MODEL_PREF), turns: [], busy: false, saves: 0 }
 }
 
 // The conversation lives outside React so it survives switching side-panel drawers, and
@@ -52,9 +54,13 @@ let transcript: AiMessage[] = []
 
 /** Handlers for runs in flight, by id, plus events that arrived before their run's id was known. */
 const handlers = new Map<string, (event: AiEvent) => void>()
-let early: Map<string, AiEvent[]> | null = null
+const early = new Map<string, AiEvent[]>()
+/** Runs asked for whose ids have not come back yet; events are only kept while there are some. */
+let starting = 0
 let subscribed = false
 let currentRun: string | null = null
+/** The run naming the chat, which goes on beside the conversation. */
+let namingRun: string | null = null
 let stopRequested = false
 // Bumped by clear(), so work still in flight knows its conversation is gone.
 let generation = 0
@@ -65,7 +71,7 @@ let restored = false
 function set(next: Partial<ChatState>) {
   state = { ...state, ...next }
   for (const listener of listeners) listener()
-  if ((next.turns || 'profileId' in next) && state.turns.length) scheduleSave()
+  if ((next.turns || next.name || 'profileId' in next) && state.turns.length) scheduleSave()
 }
 
 /** Saves the open chat a moment after it changes; a reply still streaming is saved as far as it has got. */
@@ -77,10 +83,10 @@ function scheduleSave() {
 function saveNow() {
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = null
-  const { id, createdAt, turns, profileId } = state
+  const { id, createdAt, name, turns, profileId } = state
   if (!turns.length || !window.verdandi.chats) return
   writePref(OPEN_CHAT_PREF, id)
-  void window.verdandi.chats.save({ id, createdAt, profileId, turns, transcript }).then(
+  void window.verdandi.chats.save({ id, name, createdAt, profileId, turns, transcript }).then(
     () => { if (state.id === id) set({ saves: state.saves + 1 }) },
     () => {},
   )
@@ -132,7 +138,7 @@ function ensureSubscribed() {
   window.verdandi.ai.onEvent((runId, event) => {
     const handler = handlers.get(runId)
     if (handler) handler(event)
-    else if (early) early.set(runId, [...(early.get(runId) ?? []), event])
+    else if (starting > 0) early.set(runId, [...(early.get(runId) ?? []), event])
   })
 }
 
@@ -162,6 +168,57 @@ export function flattenTranscript(messages: readonly AiMessage[]): AiMessage[] {
   return flat
 }
 
+/** Starts a run and passes its events to `handle`, including any that came before its id did. */
+async function start(request: AiRunRequest, handle: (event: AiEvent) => void, onId: (id: string) => void): Promise<string> {
+  ensureSubscribed()
+  starting += 1
+  let buffered: AiEvent[]
+  let id: string
+  try {
+    id = await window.verdandi.ai.run(request)
+    buffered = early.get(id) ?? []
+  } finally {
+    starting -= 1
+    if (starting === 0) early.clear()
+  }
+  handlers.set(id, handle)
+  onId(id)
+  for (const event of buffered) handle(event)
+  return id
+}
+
+/**
+ * Has the chat's own model summarize the first message as the chat's name, after its first
+ * reply. Until then, or if that fails, the chat goes by a short form of the message.
+ */
+async function nameChat() {
+  const message = messageToName(state.turns)
+  if (state.name || namingRun || !message || !state.profileId) return
+  const started = generation
+  let reply = ''
+  let run: string | null = null
+  const end = () => {
+    if (run) handlers.delete(run)
+    if (namingRun === run) namingRun = null
+  }
+  try {
+    // Room for a model that thinks first; the title itself is a few words.
+    await start({ task: 'title', variables: { message: message.slice(0, 4000) }, profileId: state.profileId, profileOnly: true, maxTokens: 2048 }, (event) => {
+      if (event.type === 'text') reply += event.text
+      if (event.type !== 'done' && event.type !== 'error') return
+      end()
+      const name = event.type === 'done' ? nameFromReply(reply) : null
+      if (name && generation === started) set({ name })
+    }, (id) => {
+      run = id
+      if (generation === started) namingRun = id
+      else void window.verdandi.ai.cancel(id)
+    })
+  } catch {
+    // It keeps the name made from the message.
+  }
+}
+
 interface StepResult {
   text: string
   calls: Extract<AiEvent, { type: 'tool_call' }>[]
@@ -173,7 +230,6 @@ interface StepResult {
 
 /** Runs one model step, streaming its text into the last turn, and resolves when it ends. */
 async function step(request: AiRunRequest, started: number): Promise<StepResult> {
-  ensureSubscribed()
   const result: StepResult = { text: '', calls: [], native: undefined, stopReason: null, failure: null }
   let finish: () => void = () => {}
   const finished = new Promise<void>((resolve) => { finish = resolve })
@@ -211,20 +267,15 @@ async function step(request: AiRunRequest, started: number): Promise<StepResult>
     }
   }
 
-  const buffer = new Map<string, AiEvent[]>()
-  early = buffer
   let id: string
   try {
-    id = await window.verdandi.ai.run(request)
+    id = await start(request, handle, (run) => {
+      currentRun = run
+      if (stopRequested || generation !== started) void window.verdandi.ai.cancel(run)
+    })
   } catch (error) {
-    if (early === buffer) early = null
     return { ...result, failure: { kind: 'bad_request', message: errorMessage(error) } }
   }
-  if (early === buffer) early = null
-  handlers.set(id, handle)
-  currentRun = id
-  if (stopRequested || generation !== started) void window.verdandi.ai.cancel(id)
-  for (const event of buffer.get(id) ?? []) handle(event)
   await finished
   handlers.delete(id)
   if (currentRun === id) currentRun = null
@@ -240,11 +291,12 @@ interface SendOptions {
 /** Stops whatever is running and forgets the conversation in memory. */
 function reset() {
   if (currentRun) void window.verdandi.ai.cancel(currentRun)
+  if (namingRun) void window.verdandi.ai.cancel(namingRun)
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = null
   generation += 1
-  early = null
   currentRun = null
+  namingRun = null
   handlers.clear()
   transcript = []
 }
@@ -324,6 +376,7 @@ export const chatStore = {
       }
       if (!runnable.length || !toolbox) {
         finish('done')
+        void nameChat()
         return
       }
 
@@ -377,7 +430,7 @@ export const chatStore = {
     transcript = reopened.transcript
     writePref(OPEN_CHAT_PREF, chat.id)
     // A chat saved before chats kept their model has none: it is chosen again before the next message.
-    set({ id: chat.id, createdAt: chat.createdAt, profileId: chat.profileId ?? null, turns: reopened.turns, busy: false, saves: state.saves + 1 })
+    set({ id: chat.id, createdAt: chat.createdAt, name: chat.name ?? null, profileId: chat.profileId ?? null, turns: reopened.turns, busy: false, saves: state.saves + 1 })
   },
 
   /** Deletes a saved chat; deleting the open one starts a new chat. */

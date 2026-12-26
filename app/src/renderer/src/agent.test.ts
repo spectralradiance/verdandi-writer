@@ -161,6 +161,30 @@ describe('chat agent loop', () => {
     expect(edits).toHaveLength(0)
   })
 
+  it('names the chat from its first message with the chat’s own model, beside the next message', async () => {
+    script = [
+      [{ type: 'text', text: 'On the river.' }, { type: 'done', stop_reason: 'end_turn' }],
+      [{ type: 'text', text: 'opening the second' }, { type: 'text', text: ' chapter' }, { type: 'done', stop_reason: 'end_turn' }],
+      [{ type: 'text', text: 'Yes.' }, { type: 'done', stop_reason: 'end_turn' }],
+    ]
+    await chatStore.send('How should the second chapter open?', {}, {})
+    await chatStore.send('Really?', {}, {})
+    expect(requests.map((request) => request.task)).toEqual(['chat', 'title', 'chat'])
+    expect(requests[1]).toMatchObject({ variables: { message: 'How should the second chapter open?' }, profileId: 'claude', profileOnly: true })
+    expect(chatStore.snapshot().name).toBe('Opening the Second Chapter')
+    expect(chatStore.snapshot().turns.at(-1)?.parts).toEqual([{ type: 'text', text: 'Yes.' }])
+    chatStore.clear()
+    expect(chatStore.snapshot().name).toBeNull()
+  })
+
+  it('keeps the short name when naming fails', async () => {
+    script = [[{ type: 'done', stop_reason: 'end_turn' }], [{ type: 'error', kind: 'unavailable', message: 'Down' }]]
+    await chatStore.send('How should the second chapter open?', {}, {})
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(chatStore.snapshot()).toMatchObject({ name: null, busy: false })
+    expect(chatStore.snapshot().turns.at(-1)?.status).toBe('done')
+  })
+
   it('sends plain chat without tools, as flattened text', async () => {
     script = [[{ type: 'text', text: 'Hi.' }, { type: 'done', stop_reason: 'end_turn' }], [{ type: 'done', stop_reason: 'end_turn' }]]
     await chatStore.send('Hello', {}, {})

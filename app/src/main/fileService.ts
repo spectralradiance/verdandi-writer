@@ -3,6 +3,7 @@ import { copyFile, mkdir, readFile, readdir, rename, rm, stat, unlink, writeFile
 import path from 'node:path'
 
 import type { TextDocument, WriteRequest, WriteResult } from '../shared/ipc'
+import { articleMarks } from '../shared/layerFiles'
 import { isDocumentNote } from '../shared/layers'
 import { decodeText, encodeText } from './textFile'
 
@@ -12,6 +13,8 @@ export interface FolderEntryName {
   name: string
   /** A `document` is a document folder (PLAN.md §3b), listed like a file. */
   kind: 'file' | 'dir' | 'document'
+  /** An article’s marks (a whole document that tracks its status). */
+  article?: Record<string, unknown>
 }
 
 /**
@@ -19,9 +22,14 @@ export interface FolderEntryName {
  * frontmatter has `verdandi: document`. Null when `folder` is an ordinary folder.
  */
 export async function documentNoteOf(folder: string): Promise<string | null> {
+  return (await documentNote(folder))?.note ?? null
+}
+
+/** A document folder's main file, with an article's marks (null for any other document). */
+export async function documentNote(folder: string): Promise<{ note: string; article: Record<string, unknown> | null } | null> {
   const note = path.join(folder, `${path.basename(folder)}.md`)
-  const text = await readFile(note, 'utf8').catch(() => null)
-  return text !== null && isDocumentNote(text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')) ? note : null
+  const text = (await readFile(note, 'utf8').catch(() => null))?.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+  return text !== undefined && isDocumentNote(text) ? { note, article: articleMarks(text) } : null
 }
 
 const TEXT_EXTENSIONS = new Set(['.md', '.markdown', '.txt', '.text'])
@@ -127,8 +135,8 @@ export async function listDirectory(directory: string): Promise<FolderEntryName[
   for (const entry of entries) {
     if (entry.name.startsWith('.')) continue
     if (entry.isDirectory() && !SKIPPED_DIRECTORIES.has(entry.name)) {
-      const isDocument = (await documentNoteOf(path.join(directory, entry.name))) !== null
-      result.push({ name: entry.name, kind: isDocument ? 'document' : 'dir' })
+      const document = await documentNote(path.join(directory, entry.name))
+      result.push({ name: entry.name, kind: document ? 'document' : 'dir', ...(document?.article ? { article: document.article } : {}) })
     } else if (entry.isFile() && isTextFileName(entry.name)) {
       result.push({ name: entry.name, kind: 'file' })
     }

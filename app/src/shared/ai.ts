@@ -86,7 +86,8 @@ export interface AiToolSpec {
 
 /** What a feature asks for; the main process renders the prompt template and adds routing. */
 export interface AiRunRequest {
-  task: AiTask | 'test'
+  /** `title` names a chat, `test` checks a connection and `ask` answers a question about words (routed as Word choice); none has routing of its own. */
+  task: AiTask | 'title' | 'test' | 'ask'
   /** Values for the task's prompt template placeholders. */
   variables: Record<string, string>
   /** Earlier turns of a conversation, sent before the rendered user message (chat). */

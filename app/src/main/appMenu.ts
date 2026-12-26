@@ -43,6 +43,8 @@ export function buildAppMenu(actions: MenuActions): Menu {
         { role: 'copy' },
         { role: 'paste' },
         { role: 'selectAll' },
+        { type: 'separator' },
+        command('&Jot a Line…', 'jot', 'CmdOrCtrl+Shift+J'),
       ],
     },
     {
@@ -51,7 +53,9 @@ export function buildAppMenu(actions: MenuActions): Menu {
         command('&Sidebar', 'toggleSidebar', 'CmdOrCtrl+\\'),
         command('S&earch', 'search', 'CmdOrCtrl+Shift+F'),
         command('&Words', 'words', 'CmdOrCtrl+D'),
+        command('Le&xicon', 'lexicon', 'CmdOrCtrl+Shift+D'),
         command('&AI', 'ai', 'CmdOrCtrl+J'),
+        command('Ask My &Notes', 'notes', 'CmdOrCtrl+Shift+A'),
         { type: 'separator' },
         toggle('&Live Preview', 'toggleLive', 'CmdOrCtrl+/'),
         toggle('&Focus Mode', 'focus', 'F8'),

@@ -98,15 +98,15 @@ describe('links', () => {
 })
 
 describe('lists and tasks', () => {
-  it('render bullets unless the cursor is on the line', () => {
-    // The line not being edited shows a bullet in the indent box; the one with the cursor, its source.
-    expect(render('- one\n- two', 9).widgets).toEqual(['ListPrefixWidget:- '])
-    expect(render('- one\n- two', 9).marks).toEqual(['cm-md-list-prefix:- ', 'cm-md-listmark:-'])
+  it('render bullets, also on the line being edited', () => {
+    expect(render('- one\n- two', 9)).toMatchObject({ widgets: ['ListPrefixWidget:- ', 'ListPrefixWidget:- '], marks: [] })
+    // A marker still being typed shows as it is.
+    expect(render('- one\n-', 7)).toMatchObject({ widgets: ['ListPrefixWidget:- '], marks: ['cm-md-list-prefix:-', 'cm-md-listmark:-'] })
   })
 
   it('keep ordered list numbers', () => {
     expect(render('1. one', undefined).widgets).toEqual(['ListPrefixWidget:1. '])
-    expect(render('1. one', 3).marks).toEqual(['cm-md-list-prefix:1. ', 'cm-md-listmark:1.'])
+    expect(render('1. one', 3).widgets).toEqual(['ListPrefixWidget:1. '])
   })
 
   it('render task markers as checkboxes and strike done items', () => {
@@ -114,8 +114,9 @@ describe('lists and tasks', () => {
     expect(hidden).toEqual([' ', ' '])
     expect(widgets).toEqual(['ListPrefixWidget:- ', 'CheckboxWidget:[x]', 'ListPrefixWidget:- ', 'CheckboxWidget:[ ]'])
     expect(marks).toEqual(['cm-md-task-done:done'])
-    // On the line being edited, the source shows.
-    expect(render('- [x] done', 3).widgets).toEqual([])
+    expect(render('- [x] done', 8).widgets).toEqual(['ListPrefixWidget:- ', 'CheckboxWidget:[x]'])
+    // A new task has its checkbox before it has text.
+    expect(render('- [ ] ', 6).widgets).toEqual(['ListPrefixWidget:- ', 'CheckboxWidget:[ ]'])
   })
 
   it('hang wrapped and continued lines at the item text, nested items further in', () => {
@@ -128,8 +129,8 @@ describe('lists and tasks', () => {
       '5:padding-left: 2.10em; text-indent: -2.10em',
     ])
     expect(hidden).toEqual(['  '])
-    // On the line, the source's spaces show.
-    expect(render(doc, 10).hidden).toEqual([])
+    // Also while that line is edited.
+    expect(render(doc, 10).hidden).toEqual(['  '])
   })
 
   it('leave lists inside quotes as they are', () => {

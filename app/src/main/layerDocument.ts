@@ -4,16 +4,19 @@ import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 
 import path from 'node:path'
 
 import type { TextDocument, TextFormat, WriteRequest, WriteResult } from '../shared/ipc'
+import { type DocComment, joinComments, type LayerComments, layerTexts, sameComments, settleComments, splitComments } from '../shared/comments'
 import {
-  assembleWorkingText, type Assembled, bodyKey, DEFAULT_SECTION_LEVEL, discoverLayers, hasDefaultFile, layerFileName, type LayerDeclaration, type MainFile, parseMainFile, sectionId,
-  splitWorkingText, type StraySection, uniqueSectionNames, writeBody, writeMainYaml,
+  assembleWorkingText, type Assembled, bodyKey, DEFAULT_SECTION_LEVEL, discoverLayers, type DocumentStructure, flattenWorkingText, hasDefaultFile, layerFileName, type LayerDeclaration, type MainFile, parseMainFile, sectionId,
+  splitWorkingText, type StraySection, uniqueSectionNames, WHOLE_ID, writeBody, writeMainYaml,
 } from '../shared/layerFiles'
 import {
   type FieldChange, FrontmatterError, INTRODUCTION, isOwnField, joinFrontmatter, type LayerChange, layerNameError, LAYER_KINDS, NOTES_LAYER, splitFrontmatter,
 } from '../shared/layers'
 import { splitSections } from '../shared/document'
+import { cleanRecord, parseSessions, rawSessions, type SessionRecord, SESSIONS_FILE, withSession, writeSessions } from '../shared/sessions'
 import { extractHeadings, extractSectionMarkers, sectionMarkerLine } from '../shared/text'
 import { normalizeView, parseViews, type SavedView, VIEWS_FILE, writeViews } from '../shared/views'
+import { isMarkField } from '../shared/units'
 import { type BackupStore, documentNoteOf, readTextDocument, writeTextDocument } from './fileService'
 import { convertLegacyFolder, isLegacyFolder, readFolderDocument } from './legacyFolder'
 import { encodeText } from './textFile'
@@ -40,7 +43,9 @@ interface LayerFile {
   /** null when the file does not exist. */
   document: TextDocument | null
   yaml: string | null
+  /** Without its table of comments. */
   body: string
+  comments: DocComment[]
 }
 
 export interface LoadedDocument {
@@ -87,9 +92,9 @@ export async function loadDocument(folder: string): Promise<LoadedDocument> {
     const file = await fileIn(folder, layerFileName(base, layer), listing)
     const document = file.toLowerCase() === mainFile.toLowerCase() ? null : await readTextDocument(file).catch(() => null)
     const { yaml, body } = document ? splitFrontmatter(document.text) : { yaml: null, body: '' }
-    layerFiles.push({ layer, file, document, yaml, body })
+    layerFiles.push({ layer, file, document, yaml, ...splitComments(body) })
   }
-  const assembled = assembleWorkingText(parsed, new Map(layerFiles.map((entry) => [entry.layer.name, entry.document ? entry.body : null])))
+  const assembled = assembleWorkingText(parsed, new Map(layerFiles.map((entry) => [entry.layer.name, entry.document ? entry.body : null])), base)
   const stamps = await Promise.all([mainFile, ...layerFiles.filter((entry) => entry.document).map((entry) => entry.file)].map(async (file) => {
     const info = await stat(file).catch(() => null)
     return { file, mtime: info?.mtimeMs ?? 0, size: info?.size ?? 0 }
@@ -102,6 +107,22 @@ export async function loadDocument(folder: string): Promise<LoadedDocument> {
   }
 }
 
+/** The document's locked layers, leaving out names it has no layer for. */
+function lockedLayers(loaded: LoadedDocument): string[] {
+  return loaded.parsed.locked.filter((name) => name === 'output' || loaded.parsed.layers.some((layer) => layer.name === name))
+}
+
+/** The comments as the files have them, by layer. */
+function commentsOf(loaded: LoadedDocument): LayerComments {
+  return { output: loaded.parsed.comments, ...Object.fromEntries(loaded.layerFiles.map((entry) => [entry.layer.name, entry.comments])) }
+}
+
+/** Each section's fields by id. A whole document that tracks its status is one unit, with the marks at the top of its main file. */
+function sectionFieldsOf({ parsed, assembled }: LoadedDocument): Record<string, Record<string, unknown>> {
+  if (parsed.structure === 'whole') return parsed.trackUnits ? { [WHOLE_ID]: parsed.marks } : {}
+  return Object.fromEntries(assembled.sections.map((section) => [section.id, section.fields]))
+}
+
 function toTextDocument(loaded: LoadedDocument, converted?: string): TextDocument {
   const { assembled } = loaded
   return {
@@ -111,11 +132,17 @@ function toTextDocument(loaded: LoadedDocument, converted?: string): TextDocumen
     mtimeMs: loaded.token,
     size: loaded.size,
     folder: true,
-    layers: loaded.parsed.layers.map(({ name, kind, label }) => ({ name, kind, anchored: false, ...(label ? { label } : {}) })),
+    layers: loaded.parsed.layers.map(({ name, kind, label, whole }) => ({ name, kind, anchored: false, ...(label ? { label } : {}), ...(whole ? { whole } : {}) })),
+    locked: lockedLayers(loaded),
     modifiedMs: loaded.modifiedMs,
-    fields: Object.fromEntries(assembled.sections.map((section) => [section.id, section.fields])),
+    fields: sectionFieldsOf(loaded),
     strays: assembled.strays.map(({ layer, name }) => ({ layer, name })),
-    orphanFields: assembled.orphanFields,
+    structure: loaded.parsed.structure,
+    ...(loaded.parsed.trackUnits ? { trackUnits: true } : {}),
+    ...(loaded.parsed.ownWords ? { ownWords: true } : {}),
+    comments: commentsOf(loaded),
+    // A whole document has no sections for its fields to match; they wait for when it does.
+    orphanFields: loaded.parsed.structure === 'whole' ? [] : assembled.orphanFields,
     ...(converted ? { converted } : {}),
   }
 }
@@ -186,13 +213,18 @@ export interface FilePlan {
 }
 
 export interface PlanContext {
+  /** 0 for a whole document. */
   level: number
   layers: readonly LayerDeclaration[]
   /** The main file as it is: its frontmatter and body; a null body when it is new. */
   mainYaml: string | null
   mainBody: string | null
   /** Each layer file's frontmatter and body as they are, or null when it has no file. */
+  /** (The body without its comments.) */
   layerFiles: ReadonlyMap<string, { yaml: string | null; body: string } | null>
+  /** The comments to write; each file's as they are, in `written`. */
+  comments?: LayerComments
+  written?: LayerComments
   /** The sections as read: id, name and fields (without `heading`). */
   known: readonly { id: string; name: string; fields: Record<string, unknown> }[]
   strays: readonly StraySection[]
@@ -203,7 +235,16 @@ export interface PlanContext {
 /** What saving `text` writes: each file whose content changes, and only those. */
 export function planFiles(text: string, context: PlanContext): FilePlan {
   const layerNames = context.layers.map((layer) => layer.name)
-  const working = splitWorkingText(text, layerNames)
+  const whole = context.level === 0
+  const split = splitWorkingText(text, layerNames)
+  const working = whole ? { preamble: flattenWorkingText(split), sections: [] } : split
+  // Marks and comments are lined up with the text being saved.
+  const comments = settleComments(layerTexts(text, layerNames), context.comments ?? context.written ?? {})
+  const commentsFor = (layer: string) => {
+    const next = comments[layer] ?? []
+    return { next, same: sameComments(next, context.written?.[layer] ?? []) }
+  }
+  const headingLevel = whole ? DEFAULT_SECTION_LEVEL : context.level
   const byId = new Map(context.known.map((section) => [section.id, section]))
   const names = uniqueSectionNames(working.sections, new Map(context.known.map((section) => [section.id, section.name])))
 
@@ -223,19 +264,29 @@ export function planFiles(text: string, context: PlanContext): FilePlan {
   const yaml = writeMainYaml(context.mainYaml, { fields, layers: context.layers.filter((layer) => !layer.discovered), level: context.level })
   const sections = working.sections.map((section, index) => ({ name: names[index], lines: section.text }))
   let body = writeBody(context.level, working.preamble.text, sections)
-  if (context.mainBody !== null && bodyKey(context.mainBody, context.level, true) === bodyKey(body, context.level, true)) body = context.mainBody
+  const current = context.mainBody === null ? null : splitComments(context.mainBody).body
+  const own = commentsFor('output')
+  if (current !== null && bodyKey(current, context.level, true) === bodyKey(body, context.level, true)) body = own.same ? context.mainBody! : joinComments(current, own.next, headingLevel)
+  else body = joinComments(body, own.next, headingLevel)
   const main = context.mainBody !== null && yaml === context.mainYaml && body === context.mainBody ? null : joinFrontmatter(yaml, body)
 
   const layers = new Map<string, string | null>()
+  const flat = context.layers.some((layer) => layer.whole) ? flattenWorkingText(split).layers : {}
   for (const layer of context.layers) {
+    // A layer that is a text of its own is written as one, with anything that was put under a section after it.
+    const alone = whole || layer.whole === true
+    const level = alone ? 0 : context.level
     const current = context.layerFiles.get(layer.name) ?? null
     const own = working.sections
       .map((section, index) => ({ name: names[index], lines: section.layers[layer.name] ?? [] }))
       .filter((section) => section.lines.length > 0)
     const strays = context.strays.filter((stray) => stray.layer === layer.name)
-    const next = writeBody(context.level, working.preamble.layers[layer.name] ?? [], [...own, ...strays])
-    if (current ? bodyKey(current.body, context.level, false) === bodyKey(next, context.level, false) : next === '') layers.set(layer.name, null)
-    else layers.set(layer.name, joinFrontmatter(current?.yaml ?? null, next))
+    const next = alone ? writeBody(0, (whole ? working.preamble.layers : flat)[layer.name] ?? [], []) : writeBody(level, working.preamble.layers[layer.name] ?? [], [...own, ...strays])
+    const notes = commentsFor(layer.name)
+    // The order of a layer file's sections doesn't matter; a whole text's does.
+    const same = current ? bodyKey(current.body, level, alone) === bodyKey(next, level, alone) : next === ''
+    if (same && notes.same) layers.set(layer.name, null)
+    else layers.set(layer.name, joinFrontmatter(current?.yaml ?? null, joinComments(same && current ? current.body : next, notes.next, alone ? DEFAULT_SECTION_LEVEL : headingLevel)))
   }
   return { main, layers, names }
 }
@@ -251,6 +302,7 @@ function contextOf(loaded: LoadedDocument): PlanContext {
     layerFiles: new Map(loaded.layerFiles.map((entry) => [entry.layer.name, entry.document ? { yaml: entry.yaml, body: entry.body } : null])),
     known: loaded.assembled.sections,
     strays: loaded.assembled.strays,
+    written: commentsOf(loaded),
     orphans,
   }
 }
@@ -285,7 +337,12 @@ export async function writeLayerDocument(folder: string, request: WriteRequest, 
   if (!request.force && request.expectedMtimeMs !== current.token) {
     return { ok: false, reason: 'conflict', diskMtimeMs: current.token }
   }
-  const plan = planFiles(request.text, contextOf(current))
+  const layerNames = current.parsed.layers.map((layer) => layer.name)
+  const markers = extractSectionMarkers(request.text, layerNames)
+  const oneText = markers.length === 1 && markers[0].id === WHOLE_ID
+  const whole = current.parsed.structure === 'whole'
+  // A version saved as a whole text is written as one, whatever the document is now.
+  const plan = planFiles(request.text, { ...contextOf(current), ...(oneText ? { level: 0 } : {}), comments: request.comments })
   const write = async (file: string, text: string, format: TextFormat) => {
     const result = await writeTextDocument(file, { path: file, text, format, expectedMtimeMs: null, force: true }, backups)
     if (!result.ok) throw new Error(`Couldn’t write ${path.basename(file)}.`)
@@ -301,7 +358,18 @@ export async function writeLayerDocument(folder: string, request: WriteRequest, 
     ok: true, mtimeMs: saved.token, size: saved.size, format: saved.main.format, notice: null,
     fields: Object.fromEntries(saved.assembled.sections.map((section) => [section.id, section.fields])),
   }
-  const text = withMarkers(request.text, current.parsed.layers.map((layer) => layer.name), plan.names)
+  if (whole || oneText) {
+    // An earlier version from before the document's type was changed, restored: the editor gets it as it is now.
+    if (whole !== oneText) result.text = saved.assembled.text
+    return result
+  }
+  // Something put under a section in a layer that is a text of its own (an earlier version, restored) is now at its end.
+  const alone = current.parsed.layers.filter((layer) => layer.whole).map((layer) => layer.name)
+  if (alone.length > 0 && splitWorkingText(request.text, layerNames).sections.some((section) => alone.some((name) => section.layers[name]?.length))) {
+    result.text = saved.assembled.text
+    return result
+  }
+  const text = withMarkers(request.text, layerNames, plan.names)
   if (text !== null) result.text = text
   return result
 }
@@ -324,6 +392,9 @@ async function writeMain(loaded: LoadedDocument, yaml: string, backups: BackupSt
 export async function changeLayers(folder: string, change: LayerChange, backups: BackupStore, trash: (target: string) => Promise<void>): Promise<void> {
   const current = await loadDocument(folder)
   let next: LayerDeclaration[] = current.parsed.layers
+  let locked = lockedLayers(current)
+  let structure: DocumentStructure | undefined
+  let trackUnits: boolean | undefined
   const find = (name: unknown) => {
     const layer = typeof name === 'string' ? next.find((candidate) => candidate.name === name) : undefined
     if (!layer) throw new Error(`The document has no layer called “${String(name)}”.`)
@@ -344,6 +415,7 @@ export async function changeLayers(folder: string, change: LayerChange, backups:
     if (error) throw new Error(error)
     const renamed = { ...layer, name: to }
     next = next.map((candidate) => (candidate === layer ? renamed : candidate))
+    locked = locked.map((name) => (name === layer.name ? to : name))
     const entry = fileOf(layer)
     if (entry?.document && hasDefaultFile(layer)) {
       const target = path.join(folder, layerFileName(current.base, renamed))
@@ -352,6 +424,7 @@ export async function changeLayers(folder: string, change: LayerChange, backups:
     }
   } else if ('remove' in change) {
     const layer = find(change.remove)
+    if (locked.includes(layer.name)) throw new Error(`The ${layer.name} layer is locked. Unlock it first.`)
     next = next.filter((candidate) => candidate !== layer)
     const entry = fileOf(layer)
     if (entry?.document) {
@@ -361,15 +434,52 @@ export async function changeLayers(folder: string, change: LayerChange, backups:
   } else if ('change' in change) {
     const layer = find(change.change)
     const kind = change.kind && LAYER_KINDS.includes(change.kind) ? change.kind : layer.kind
-    next = next.map((candidate) => (candidate === layer ? { ...candidate, kind } : candidate))
+    const whole = change.whole ?? layer.whole
+    next = next.map((candidate) => {
+      if (candidate !== layer) return candidate
+      const changed: LayerDeclaration = { ...candidate, kind }
+      if (whole) changed.whole = true
+      else delete changed.whole
+      return changed
+    })
+  } else if ('structure' in change) {
+    if (change.structure !== 'whole' && change.structure !== 'sections') throw new TypeError('Unknown document type.')
+    structure = change.structure
+  } else if ('article' in change) {
+    const lock = change.article?.lock ?? null
+    if (lock !== null && !locked.includes(find(lock).name)) locked = [...locked, lock]
+    structure = 'whole'
+    trackUnits = true
   } else {
     throw new TypeError('Unknown layer change.')
   }
-  await writeMain(current, writeMainYaml(splitFrontmatter(current.main.text).yaml, { layers: next }), backups)
+  await writeMain(current, writeMainYaml(splitFrontmatter(current.main.text).yaml, trackUnits ? { structure, trackUnits, locked } : structure ? { structure } : { layers: next, locked }), backups)
 }
 
 /**
- * Changes one section's fields, under `sections` in the main file's frontmatter.
+ * Locks a layer against editing, or unlocks it (`output` is the text itself), under
+ * `locked-layers` in the main file. `expectedMtimeMs` is as in `setSectionFields`.
+ * Returns the document's new token and its locked layers.
+ */
+export async function setLayerLocked(
+  folder: string, layer: string, locked: boolean, expectedMtimeMs: number | null, backups: BackupStore,
+): Promise<{ mtimeMs: number; locked: string[] }> {
+  const current = await loadDocument(folder)
+  if (expectedMtimeMs !== null && expectedMtimeMs !== current.token) {
+    throw new Error('The document changed on disk. Reload it, then try again.')
+  }
+  if (layer !== 'output' && !current.parsed.layers.some((candidate) => candidate.name === layer)) {
+    throw new Error(`The document has no layer called “${layer}”.`)
+  }
+  const others = lockedLayers(current).filter((name) => name !== layer)
+  await writeMain(current, writeMainYaml(splitFrontmatter(current.main.text).yaml, { locked: locked ? [...others, layer] : others }), backups)
+  const saved = await loadDocument(folder)
+  return { mtimeMs: saved.token, locked: lockedLayers(saved) }
+}
+
+/**
+ * Changes one section's fields, under `sections` in the main file's frontmatter, or an
+ * article's marks (id `WHOLE_ID`), at the top of it.
  * `expectedMtimeMs` is the document's token as the editor last saved it, so a
  * change made outside meanwhile is not written over. Returns the document's new
  * token and the section's fields.
@@ -381,20 +491,41 @@ export async function setSectionFields(
   if (expectedMtimeMs !== null && expectedMtimeMs !== current.token) {
     throw new Error('The document changed on disk. Reload it, then try again.')
   }
+  const whole = id === WHOLE_ID && current.parsed.structure === 'whole'
   const section = current.assembled.sections.find((candidate) => candidate.id === id)
-  if (!section) throw new Error('That section isn’t in the files yet. Try again once it has saved.')
-  const own = { ...(current.parsed.fields[section.name] ?? {}) }
+  if (!section && !whole) throw new Error('That section isn’t in the files yet. Try again once it has saved.')
+  const own = { ...(section ? current.parsed.fields[section.name] ?? {} : current.parsed.marks) }
   for (const key of [...change.remove, ...Object.keys(change.set)]) {
     if (!key.trim()) throw new FrontmatterError('A field needs a name.')
     if (isOwnField(key)) throw new FrontmatterError(`“${key}” is kept by Verdandi and can’t be changed here.`)
+    // The rest of an article's frontmatter is the writer's own.
+    if (whole && !isMarkField(key)) throw new FrontmatterError(`Only an article’s marks can be changed here, not “${key}”.`)
   }
   for (const key of change.remove) delete own[key]
   Object.assign(own, change.set)
   for (const [key, value] of Object.entries(own)) if (value === undefined) delete own[key]
-  const fields = { ...current.parsed.fields, [section.name]: own }
-  await writeMain(current, writeMainYaml(splitFrontmatter(current.main.text).yaml, { fields }), backups)
+  const fields = section ? { fields: { ...current.parsed.fields, [section.name]: own } } : { marks: own }
+  await writeMain(current, writeMainYaml(splitFrontmatter(current.main.text).yaml, fields), backups)
   const saved = await loadDocument(folder)
-  return { mtimeMs: saved.token, fields: saved.assembled.sections.find((candidate) => candidate.id === id)?.fields ?? {} }
+  return { mtimeMs: saved.token, fields: section ? saved.assembled.sections.find((candidate) => candidate.id === id)?.fields ?? {} : saved.parsed.marks }
+}
+
+/**
+ * Shows the units' status and reading marks, or puts them away (`track-units` in the main
+ * file; the fields themselves stay). `expectedMtimeMs` is as in `setSectionFields`.
+ */
+export const setTrackUnits = (folder: string, on: boolean, expectedMtimeMs: number | null, backups: BackupStore) => setSwitch(folder, { trackUnits: on }, expectedMtimeMs, backups)
+
+/** Keeps the AI from putting words into the document, or lets it (`my-words-only` in the main file). */
+export const setOwnWords = (folder: string, on: boolean, expectedMtimeMs: number | null, backups: BackupStore) => setSwitch(folder, { ownWords: on }, expectedMtimeMs, backups)
+
+async function setSwitch(folder: string, change: { trackUnits?: boolean; ownWords?: boolean }, expectedMtimeMs: number | null, backups: BackupStore): Promise<{ mtimeMs: number }> {
+  const current = await loadDocument(folder)
+  if (expectedMtimeMs !== null && expectedMtimeMs !== current.token) {
+    throw new Error('The document changed on disk. Reload it, then try again.')
+  }
+  await writeMain(current, writeMainYaml(splitFrontmatter(current.main.text).yaml, change), backups)
+  return { mtimeMs: (await loadDocument(folder)).token }
 }
 
 const viewsFile = (folder: string) => path.join(folder, '.verdandi', VIEWS_FILE)
@@ -424,6 +555,62 @@ export async function saveViews(folder: string, views: unknown): Promise<void> {
   const temporary = `${file}.${randomBytes(4).toString('hex')}.tmp`
   await writeFile(temporary, writeViews(clean), 'utf8')
   await rename(temporary, file)
+}
+
+// ---------------------------------------------------------------------------
+// Writing sessions
+
+const sessionsFile = (folder: string) => path.join(folder, '.verdandi', SESSIONS_FILE)
+
+async function sessionsText(folder: string): Promise<string> {
+  return readFile(sessionsFile(folder), 'utf8').catch((error: NodeJS.ErrnoException) => {
+    // Only a file that isn't there is an empty record: one that can't be read must not be written over.
+    if (error.code === 'ENOENT') return ''
+    throw error
+  })
+}
+
+/** The document's writing sessions, oldest first; none when it has no `sessions.yaml`. */
+export async function readSessions(folder: string): Promise<(SessionRecord & { at: number })[]> {
+  return parseSessions(await sessionsText(folder))
+}
+
+let sessionWrites: Promise<unknown> = Promise.resolve()
+
+/** Changes the record, one change after another; a file that can't be read is left as it is. */
+function changeSessions(folder: string, change: (list: unknown[]) => unknown[]): Promise<(SessionRecord & { at: number })[]> {
+  const run = sessionWrites.then(async () => {
+    if (!(await isFolderDocument(folder))) throw new Error(`${path.basename(folder)} is not a document folder.`)
+    let list: unknown[]
+    try {
+      list = rawSessions(await sessionsText(folder))
+    } catch (error) {
+      throw new Error(`${SESSIONS_FILE} can’t be read, so it was left as it is: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
+    }
+    const text = writeSessions(change(list))
+    const file = sessionsFile(folder)
+    await mkdir(path.dirname(file), { recursive: true })
+    const temporary = `${file}.${randomBytes(4).toString('hex')}.tmp`
+    await writeFile(temporary, text, 'utf8')
+    await rename(temporary, file)
+    return parseSessions(text)
+  })
+  sessionWrites = run.catch(() => {})
+  return run
+}
+
+export async function addSession(folder: string, record: unknown): Promise<(SessionRecord & { at: number })[]> {
+  const clean = cleanRecord(record)
+  return changeSessions(folder, (list) => withSession(list, clean))
+}
+
+/** Takes one session out, by its place in the file, if it is still the one of that day and unit. */
+export async function removeSession(folder: string, at: number, date: string, unit: string): Promise<(SessionRecord & { at: number })[]> {
+  return changeSessions(folder, (list) => {
+    const found = list[at] as Partial<SessionRecord> | undefined
+    if (found?.date !== date || found.unit !== unit) throw new Error('The record has changed. Open it again, then try once more.')
+    return list.filter((_, index) => index !== at)
+  })
 }
 
 // ---------------------------------------------------------------------------

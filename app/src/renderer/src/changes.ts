@@ -1,4 +1,5 @@
-import { dirname, samePath } from '../../shared/paths'
+import { folderName } from '../../shared/format'
+import { dirname, joinPath, samePath } from '../../shared/paths'
 
 type Listener = (paths: string[]) => void
 
@@ -26,6 +27,11 @@ export function onDiskChange(listener: Listener): () => void {
 /** Whether a batch of changed paths affects the listing of `folder`. */
 export function touchesFolder(paths: string[], folder: string): boolean {
   return paths.some((path) => samePath(path, folder) || samePath(dirname(path), folder))
+}
+
+/** Whether a batch of changed paths has the main file of the document folder `folder`. */
+export function touchesMainFile(paths: string[], folder: string): boolean {
+  return paths.some((path) => samePath(path, joinPath(folder, `${folderName(folder)}.md`)))
 }
 
 /** Whether a batch of changed paths affects the document at `file`: the file, or any file in a document folder. */

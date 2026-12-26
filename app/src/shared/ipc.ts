@@ -93,7 +93,7 @@ export interface TitleBarColors {
   symbolColor: string
 }
 
-export type MenuCommand = 'settings' | 'toggleSidebar' | 'search' | 'words' | 'ai' | 'toggleLive' | 'focus' | 'reading'
+export type MenuCommand = 'settings' | 'toggleSidebar' | 'search' | 'words' | 'lexicon' | 'ai' | 'notes' | 'toggleLive' | 'focus' | 'reading' | 'jot'
 
 /** The menu items that are switches, and whether each is on. */
 /** What the right-click menu for text offers (textMenu.ts). */
@@ -148,8 +148,18 @@ export interface TextDocument {
   folder?: boolean
   /** A document folder's layers, in order. A one-file document has its notes alone. */
   layers?: Layer[]
+  /** A document folder's layers that can't be edited (`output` is the text itself). */
+  locked?: string[]
   /** A document folder's sections' fields (under `sections` in its main file, besides `heading`), by section id. */
   fields?: Record<string, Record<string, unknown>>
+  /** A document folder whose files share sections, or are each a text of their own (shown as one section). */
+  structure?: 'whole' | 'sections'
+  /** A document folder whose units show a status and a reading mark (`track-units: true`). */
+  trackUnits?: boolean
+  /** The AI can’t put words into this document (`my-words-only: true`). */
+  ownWords?: boolean
+  /** A document folder's comments, by layer. */
+  comments?: LayerComments
   /** When a document folder's files last changed: the latest of them. */
   modifiedMs?: number
   /** Headings in a layer file that match no section: kept in the file, not in the text. */
@@ -170,14 +180,25 @@ export interface WriteRequest {
    */
   expectedMtimeMs: number | null
   force?: boolean
+  /** A document folder's comments, by layer; left out, the files keep theirs. */
+  comments?: LayerComments
 }
 
 /** A folder's contents for the sidebar: subfolders and text files, in display order. */
+/** A writing session from a document's record, with its place in the file. */
+export type KeptSession = SessionRecord & { at: number }
+
 export interface FolderListing {
   folders: string[]
   files: string[]
   /** The folder is itself a document folder (its main file is named after it). */
   document?: boolean
+  /** Which of `files` are document folders. */
+  documents: string[]
+  /** The marks of the articles among `files` (whole documents that track their status), by name. */
+  articles?: Record<string, Record<string, unknown>>
+  /** The folder’s own marks, when it is itself such an article. */
+  article?: Record<string, unknown> | null
 }
 
 export type WriteResult =
@@ -244,6 +265,8 @@ export interface LexiconEntry {
   note: string
 }
 
+import type { WordAnswer } from './wordQuestion'
+import type { LayerComments } from './comments'
 import type { ChatSummary, SavedChat } from './chat'
 import type { HfModel, HfVariant } from './localModels'
 import type { FieldChange, Layer, LayerChange } from './layers'
@@ -251,6 +274,8 @@ import type { StyleMetrics, StylePoint } from './analysis'
 import type { SavedView } from './views'
 import type { AiConfig, AiEvent, AiMessage, AiRunRequest, AiSettingsState, SecretName } from './ai'
 import type { Preferences } from './preferences'
+import type { NotesEvent, NotesMode, NotesPassage, NotesResults, NotesState } from './notesAsk'
+import type { SessionRecord } from './sessions'
 
 export interface SearchHit {
   path: string
@@ -446,6 +471,16 @@ export interface VerdandiApi {
      * document's token as last saved; returns the new token and the section's fields.
      */
     setFields(folder: string, id: string, change: FieldChange, expectedMtimeMs: number | null): Promise<{ mtimeMs: number; fields: Record<string, unknown> }>
+    /** Locks or unlocks a layer (`output` is the text itself); returns the document's new token and its locked layers. */
+    setLocked(folder: string, layer: string, locked: boolean, expectedMtimeMs: number | null): Promise<{ mtimeMs: number; locked: string[] }>
+    /** Shows or puts away the units' marks (`track-units` in the main file); returns the document's new token. */
+    setTrackUnits(folder: string, on: boolean, expectedMtimeMs: number | null): Promise<{ mtimeMs: number }>
+    /** Keeps the AI from putting words into the document, or lets it (`my-words-only` in the main file); returns the document's new token. */
+    setOwnWords(folder: string, on: boolean, expectedMtimeMs: number | null): Promise<{ mtimeMs: number }>
+    /** The document's writing sessions (`.verdandi/sessions.yaml`), oldest first, each with its place in the file. Adding or taking one out returns them all. */
+    readSessions(folder: string): Promise<KeptSession[]>
+    addSession(folder: string, record: SessionRecord): Promise<KeptSession[]>
+    removeSession(folder: string, record: KeptSession): Promise<KeptSession[]>
     /** A document folder's saved views (`.verdandi/views.yaml`). */
     readViews(folder: string): Promise<SavedView[]>
     saveViews(folder: string, views: SavedView[]): Promise<void>
@@ -466,6 +501,8 @@ export interface VerdandiApi {
     onDownload(listener: (status: DictionaryDownload) => void): () => void
     lookup(word: string): Promise<DictionaryEntry[]>
     search(text: string, limit?: number): Promise<DictionarySearchResult[]>
+    /** Answers a question about words (wordQuestion.ts); null when it isn't one it understands. */
+    ask(question: string): Promise<WordAnswer | null>
   }
   lexicon: {
     location(): Promise<string>
@@ -496,7 +533,7 @@ export interface VerdandiApi {
     list(): Promise<ChatSummary[]>
     load(id: string): Promise<SavedChat | null>
     /** Returns the chat's summary, or null when it has no messages yet (and so isn't kept). */
-    save(chat: Pick<SavedChat, 'id' | 'createdAt' | 'profileId' | 'turns' | 'transcript'>): Promise<ChatSummary | null>
+    save(chat: Pick<SavedChat, 'id' | 'name' | 'createdAt' | 'profileId' | 'turns' | 'transcript'>): Promise<ChatSummary | null>
     remove(id: string): Promise<void>
   }
   /** Models in Ollama, managed through its API from the main process. */
@@ -544,6 +581,27 @@ export interface VerdandiApi {
     related(text: string, exclude: string[]): Promise<SearchHit[]>
     onProgress(listener: (status: SearchStatus) => void): () => void
   }
+  /** "Ask my notes": folders apart from the workspace, searched here and summarized only by a model on this computer. */
+  notes: {
+    state(): Promise<NotesState>
+    /** Asks for a folder and adds it; null if cancelled. */
+    addFolder(): Promise<NotesState | null>
+    removeFolder(path: string): Promise<NotesState>
+    setFolderOn(path: string, on: boolean): Promise<NotesState>
+    /** Lets a file that looks like it holds passwords into the index, or takes it out again. */
+    allowFile(path: string, allowed: boolean): Promise<NotesState>
+    setModel(name: string): Promise<NotesState>
+    /** Brings the index up to date, then searches it. */
+    search(query: string, mode: NotesMode): Promise<NotesResults>
+    around(id: number): Promise<NotesPassage[]>
+    /** Starts a summary of these passages, best first; it arrives through onEvent under the given id. */
+    summarize(runId: string, query: string, mode: NotesMode, ids: number[]): Promise<void>
+    cancel(): Promise<void>
+    /** Shows the file in its folder. */
+    reveal(path: string): Promise<void>
+    onProgress(listener: (progress: { done: number; total: number } | null) => void): () => void
+    onEvent(listener: (runId: string, event: NotesEvent) => void): () => void
+  }
 }
 
 export const IPC = {
@@ -585,6 +643,12 @@ export const IPC = {
   documentsUndoConvert: 'documents:undoConvert',
   documentsChangeLayers: 'documents:changeLayers',
   documentsSetFields: 'documents:setFields',
+  documentsSetLocked: 'documents:setLocked',
+  documentsSetTrackUnits: 'documents:setTrackUnits',
+  documentsSetOwnWords: 'documents:setOwnWords',
+  documentsReadSessions: 'documents:readSessions',
+  documentsAddSession: 'documents:addSession',
+  documentsRemoveSession: 'documents:removeSession',
   documentsReadViews: 'documents:readViews',
   documentsSaveViews: 'documents:saveViews',
   documentsAddImages: 'documents:addImages',
@@ -595,6 +659,7 @@ export const IPC = {
   dictionaryDownloadProgress: 'dictionary:download-progress',
   dictionaryLookup: 'dictionary:lookup',
   dictionarySearch: 'dictionary:search',
+  dictionaryAsk: 'dictionary:ask',
   lexiconLocation: 'lexicon:location',
   lexiconList: 'lexicon:list',
   lexiconSave: 'lexicon:save',
@@ -637,6 +702,19 @@ export const IPC = {
   searchQuery: 'search:query',
   searchRelated: 'search:related',
   searchProgress: 'search:progress',
+  notesState: 'notes:state',
+  notesAddFolder: 'notes:add-folder',
+  notesRemoveFolder: 'notes:remove-folder',
+  notesSetFolderOn: 'notes:set-folder-on',
+  notesAllowFile: 'notes:allow-file',
+  notesSetModel: 'notes:set-model',
+  notesSearch: 'notes:search',
+  notesAround: 'notes:around',
+  notesSummarize: 'notes:summarize',
+  notesCancel: 'notes:cancel',
+  notesReveal: 'notes:reveal',
+  notesProgress: 'notes:progress',
+  notesEvent: 'notes:event',
 } as const
 
 /** Search snippet markers around matched words; control characters that cannot occur in normal text. */

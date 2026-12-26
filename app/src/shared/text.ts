@@ -4,7 +4,8 @@ import { classifyLines, type LayerNames } from './notes'
 const WORD = /[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu
 
 export function countWords(text: string): number {
-  return text.match(WORD)?.length ?? 0
+  // A comment's number after the words it marks (`==words==[c1]`) is not a word.
+  return (text.includes('==[c') ? text.replace(/==\[c\d+\]/g, '==') : text).match(WORD)?.length ?? 0
 }
 
 const ENCODING_LABELS: Record<TextEncodingName, string> = {
@@ -47,7 +48,7 @@ export function extractHeadings(text: string, layers?: LayerNames): Heading[] {
     if (fence !== null) return
     const heading = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line)
     if (heading && heading[2]) {
-      const plain = heading[2].replace(/(\*\*|__|\*|_|`|~~)(.+?)\1/g, '$2').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+      const plain = heading[2].replace(/(\*\*|__|\*|_|`|~~)(.+?)\1/g, '$2').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/==(.+?)==\[c\d+\]/g, '$1')
       headings.push({ level: heading[1].length, text: plain, line: index + 1 })
     }
   })

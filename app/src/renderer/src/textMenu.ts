@@ -3,6 +3,12 @@ import { wordAt } from '../../shared/text'
 /** The longest selection offered for a dictionary lookup: a word or a short phrase. */
 const MAX_LOOKUP = 40
 
+/** A selection as a word or short phrase to look up, or null when it is too long for one. */
+export function lookupPhrase(selection: string): string | null {
+  const phrase = selection.trim()
+  return phrase && phrase.length <= MAX_LOOKUP && !phrase.includes('\n') ? phrase : null
+}
+
 const EDITABLE = 'input:not([type=password]), textarea, [contenteditable=""], [contenteditable="true"], .cm-content'
 
 /** The word under a point in the page, from the text node there. */
@@ -41,9 +47,7 @@ export function installTextMenu(
     const editable = Boolean(target?.closest(EDITABLE))
     const selection = selectedText(target).trim()
     const inInput = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
-    const word = selection && selection.length <= MAX_LOOKUP && !selection.includes('\n')
-      ? selection
-      : selection ? null : inInput ? null : wordAtPoint(event.clientX, event.clientY)
+    const word = selection ? lookupPhrase(selection) : inInput ? null : wordAtPoint(event.clientX, event.clientY)
     const offer = readAloud?.offer(Boolean(target?.closest('.section-grid .cm-editor'))) ?? null
     if (!editable && !selection && !word && !offer) return window.verdandi.window.setTextMenu(null)
     inEditor = Boolean(target?.closest('.cm-editor'))

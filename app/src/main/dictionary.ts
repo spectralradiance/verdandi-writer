@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 
 import type { DictionaryEntry, DictionarySearchResult, DictionarySense } from '../shared/ipc'
+import type { WordFilters } from '../shared/wordQuestion'
 
 /**
  * Read-only access to the Wiktionary database built by the prototype's
@@ -65,10 +66,23 @@ export function toEntry(row: EntryRow): DictionaryEntry {
   }
 }
 
+export interface GlossRow {
+  id: number
+  word: string
+  pos: string | null
+  /** The first few senses, separated by " | ". */
+  gloss: string
+}
+
+/** The most entries one question reads, so a broad one can't hold up the app. */
+const GLOSS_LIMIT = 3000
+
 export class Dictionary {
   private readonly db: DatabaseSync
   private readonly lookupStatement: StatementSync
   private readonly searchStatement: StatementSync
+  /** Columns of entries_fts, whose third is the senses' text: databases from the prototype's script name them differently and have no pos. */
+  private readonly ftsColumns: string[]
 
   constructor(path: string) {
     if (!existsSync(path)) throw new Error(`Dictionary not found at ${path}`)
@@ -83,6 +97,7 @@ export class Dictionary {
       ORDER BY CASE WHEN entries.word LIKE ? ESCAPE '\\' THEN length(entries.word) ELSE 1000 END, bm25(entries_fts), length(entries.word)
       LIMIT ?
     `)
+    this.ftsColumns = (this.db.prepare('PRAGMA table_info(entries_fts)').all() as unknown as { name: string }[]).map((column) => column.name)
   }
 
   lookup(word: string): DictionaryEntry[] {
@@ -106,6 +121,50 @@ export class Dictionary {
       seen.add(key)
       return true
     })
+  }
+
+  /**
+   * Entries by part of speech, words in their definitions (any of `forms`) and spelling, in the
+   * order they were added to Wiktionary, which puts common words early. The index narrows them
+   * down; callers still check each row. `cut` means there were more than were read.
+   */
+  findGlosses({ pos, forms, filters }: { pos: string | null; forms: string[]; filters: WordFilters }): { rows: GlossRow[]; cut: boolean } {
+    const gloss = this.ftsColumns[2]
+    const quote = (text: string) => `"${text.replace(/"/g, '""')}"`
+    const inPos = pos && this.ftsColumns.includes('pos') ? `pos : ${quote(pos)}` : null
+    const values: (string | number)[] = []
+    // Ids first, from the indexes alone, then the few rows they lead to: reading each entry to test it takes seconds.
+    let ids: string
+    if (forms.length > 0) {
+      const starts = filters.starts && /^[\p{L}\p{N}]+$/u.test(filters.starts) ? `word : ^ ${quote(filters.starts)} *` : null
+      ids = 'SELECT rowid AS id FROM entries_fts WHERE entries_fts MATCH ?'
+      values.push([starts, `${gloss} : (${forms.map(quote).join(' OR ')})`, inPos].filter(Boolean).join(' AND '))
+    } else {
+      const like = (text: string) => text.replace(/[\\%_]/g, '\\$&')
+      const spelling: string[] = []
+      if (filters.starts) spelling.push(`${like(filters.starts)}%`)
+      if (filters.ends) spelling.push(`%${like(filters.ends)}`)
+      if (filters.contains) spelling.push(`%${like(filters.contains)}%`)
+      const tests = spelling.map(() => "word LIKE ? ESCAPE '\\'")
+      if (filters.letters) tests.push('length(word) = ?')
+      ids = `SELECT id FROM entries WHERE ${tests.join(' AND ') || '1'}`
+      values.push(...spelling, ...(filters.letters ? [filters.letters] : []))
+      if (inPos) {
+        ids += ' AND id IN (SELECT rowid FROM entries_fts WHERE entries_fts MATCH ?)'
+        values.push(inPos)
+      }
+    }
+    if (pos && !inPos) {
+      ids = `SELECT id FROM entries WHERE pos = ? AND id IN (${ids})`
+      values.unshift(pos)
+    }
+    const rows = this.db.prepare(`
+      WITH found AS MATERIALIZED (SELECT id FROM (${ids}) ORDER BY id LIMIT ${GLOSS_LIMIT})
+      SELECT found.id AS id, entries.word AS word, entries.pos AS pos, entries_fts.${gloss} AS gloss
+      FROM found CROSS JOIN entries ON entries.id = found.id CROSS JOIN entries_fts ON entries_fts.rowid = found.id
+      ORDER BY found.id
+    `).all(...values) as unknown as GlossRow[]
+    return { rows, cut: rows.length === GLOSS_LIMIT }
   }
 
   close(): void {

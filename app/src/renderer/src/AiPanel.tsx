@@ -11,12 +11,13 @@ import { READ_ROOT, type ReadingSource } from './readingSources'
 import { AiServerLine } from './AiServer'
 import type { AiPage } from './AiSettings'
 import type { AgentHost } from './agentTools'
-import { chatAttachment, type ChatAttachment } from './chatAttachment'
+import { ATTACH_SCOPES, type AttachScope, type ActiveText, chatAttachment } from './chatAttachment'
+import { AttachMenu } from './AttachMenu'
 import { chatStore } from './chatStore'
 import { ChatHistoryList } from './ChatHistoryList'
 import { readPref, writePref } from './prefs'
 import { errorMessage } from './target'
-import { Settings } from 'lucide-react'
+import { ArrowLeft, Bot, History, Settings, SquarePen } from 'lucide-react'
 
 export interface SectionMaterial {
   document: string
@@ -32,11 +33,13 @@ export interface SectionMaterial {
 export interface AiWorkspace {
   /** Short description of what is focused, for the panel header. */
   focus: { label: string; inSection: boolean } | null
-  readActive(): { text: string; selection: string; document: string; section: string } | null
+  readActive(): (ActiveText & { document: string; section: string }) | null
   readSection(): Promise<SectionMaterial | null>
   currentWord(): WordInContext | null
   /** Shows a draft as suggested changes in that editor; how many, or null if it is no longer open. */
-  suggestOutput(target: SectionMaterial['target'], text: string, label: string): number | null
+  suggestOutput(target: SectionMaterial['target'], text: string, label: string): number | 'locked' | 'own' | null
+  /** Whether the open document takes only the writer's own words, and the switch; null when it can't say. */
+  ownWords: { on: boolean; set: (on: boolean) => void } | null
   replaceWord(word: string): boolean
   /** The open document's outline, for structure analysis. */
   outline: { title: string; sections: number; markdown(): string } | null
@@ -115,9 +118,8 @@ function ModelPicker({ value, onChange, profiles, configured, disabled }: {
   const known = profiles.some((profile) => profile.id === value)
   return (
     <label className="ai-field">
-      Model
-      <select value={known ? value! : ''} disabled={disabled} onChange={(event) => onChange(event.target.value)}
-        title={disabled ? 'The model can be changed once the reply has finished' : undefined}>
+      <select aria-label="Model" value={known ? value! : ''} disabled={disabled} onChange={(event) => onChange(event.target.value)}
+        title={disabled ? 'The model can be changed once the reply has finished' : 'Model'}>
         {!known && <option value="" disabled>{value ? 'Its model was removed: choose one…' : 'Choose a model…'}</option>}
         {profiles.map((profile) => (
           <option key={profile.id} value={profile.id}>
@@ -136,9 +138,12 @@ interface AiPanelProps {
   onOpenSettings: (page: AiPage) => void
   /** Reads rendered replies aloud (from the right-click menu). */
   onReadAloud?: (source: ReadingSource) => void
+  /** Not 0: show the chat, attaching the text, with the cursor in the message box; `onChatOpened` then says it has. */
+  chatRequest?: number
+  onChatOpened?: () => void
 }
 
-export function AiPanel({ workspace, status, onOpenSettings, onReadAloud }: AiPanelProps) {
+export function AiPanel({ workspace, status, onOpenSettings, onReadAloud, chatRequest = 0, onChatOpened }: AiPanelProps) {
   const providers = status?.health?.providers ?? []
   const [settings, setSettings] = useState<AiSettingsState | null>(null)
   // The Tools tab's model, remembered between sessions. Each chat keeps its own (chatStore).
@@ -168,9 +173,13 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud }: AiPa
   const placeDraft = (runId: string, material: SectionMaterial, text: string) => {
     drafts.current.delete(runId)
     const count = workspace.suggestOutput(material.target, `${text.trim()}\n`, `Draft output · ${material.section}`)
-    setRun((state) => (state && state.id === runId ? { ...state, placed: count !== null } : state))
+    setRun((state) => (state && state.id === runId ? { ...state, placed: typeof count === 'number' } : state))
     setMessage(count === null
       ? 'That editor is no longer open, so the draft is not shown there. Open it and click “Suggest in the editor”.'
+      : count === 'locked'
+        ? 'The text is locked, so the draft is not shown there. Unlock it in Layers and click “Suggest in the editor”.'
+      : count === 'own'
+        ? 'This document takes only your own words, so the draft is not shown there.'
       : count === 0
         ? 'The draft matches the current output; there is nothing to change.'
         : `${count} suggested change${count === 1 ? '' : 's'} in the editor: ✓ or ✕ on each, or Accept all. The text before is in History.`)
@@ -256,6 +265,11 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud }: AiPa
     void start('lexical', { word: found.word, sentence: found.context, paragraph: found.context, instruction: chosen.text }, { word: found.word })
   }
 
+  const [seenRequest, setSeenRequest] = useState(0)
+  if (chatRequest !== seenRequest) {
+    setSeenRequest(chatRequest)
+    if (chatRequest) setViewState('chat')
+  }
   const setView = (next: PanelView) => {
     writePref('aiView', next)
     setViewState(next)
@@ -283,15 +297,21 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud }: AiPa
       </div>
 
       {view === 'chat' ? (
-        <AiChat workspace={workspace} profiles={profiles} configured={configured} top={serverLine} onReadAloud={onReadAloud} />
+        <AiChat workspace={workspace} profiles={profiles} configured={configured} serverLine={serverLine} onReadAloud={onReadAloud}
+          request={chatRequest} onOpened={onChatOpened} />
       ) : (
+        <>
         <div className="lexical-body">
-          {serverLine}
-          <ModelPicker value={profileId} onChange={setProfileId} profiles={profiles} configured={configured} />
           <p className="lexical-hint">{workspace.focus ? `Working on: ${workspace.focus.label}` : 'Click into a document to work on it.'}</p>
 
+          {workspace.ownWords && (
+            <label className="ai-own-words" title="Kept with the document. The AI can still answer questions, find what is missing and check facts">
+              <input type="checkbox" checked={workspace.ownWords.on} onChange={(event) => workspace.ownWords?.set(event.target.checked)} />
+              <span>My words only <small>The AI can’t put words into this document. What you write or paste isn’t checked.</small></span>
+            </label>
+          )}
           <div className="ai-actions">
-            <button type="button" onClick={() => void draftOutput()} disabled={running || !workspace.focus?.inSection}
+            <button type="button" onClick={() => void draftOutput()} disabled={running || !workspace.focus?.inSection || workspace.ownWords?.on}
               title="Write this section’s output from its notes; the changes appear in the editor as suggestions to accept or reject">
               Draft output from notes
             </button>
@@ -328,7 +348,7 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud }: AiPa
                   {parseSuggestions(run.text).map((suggestion) => (
                     <span key={suggestion.word} className="chip" title={suggestion.note}>
                       <button type="button" onClick={() => setMessage(suggestion.note || suggestion.word)}>{suggestion.word}</button>
-                      <button type="button" className="chip-replace" title={`Replace “${run.word}” with “${suggestion.word}”`}
+                      <button type="button" className="chip-replace" disabled={workspace.ownWords?.on} title={`Replace “${run.word}” with “${suggestion.word}”`}
                         onClick={() => setMessage(workspace.replaceWord(suggestion.word) ? null : 'Put the cursor back on the word to replace it.')}>↵</button>
                     </span>
                   ))}
@@ -351,27 +371,59 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud }: AiPa
             </ReadAloudMenu>
           )}
         </div>
+        <footer className="ai-footer">
+          <div className="ai-footer-line">
+            {serverLine}
+            <ModelPicker value={profileId} onChange={setProfileId} profiles={profiles} configured={configured} />
+          </div>
+        </footer>
+        </>
       )}
 
     </div>
   )
 }
 
-function AiChat({ workspace, profiles, configured, top, onReadAloud }: {
+function AiChat({ workspace, profiles, configured, serverLine, onReadAloud, request, onOpened }: {
   workspace: AiWorkspace
   profiles: AiProfile[]
   configured: (providerId: string) => boolean
-  top: ReactNode
+  /** The AI server's state, for the footer. */
+  serverLine: ReactNode
   onReadAloud?: (source: ReadingSource) => void
+  /** Not 0: attach the text and put the cursor in the message box, then call `onOpened`. */
+  request: number
+  onOpened?: () => void
 }) {
   const chat = useSyncExternalStore(chatStore.subscribe, chatStore.snapshot)
   const [draft, setDraft] = useState('')
   const [attach, setAttach] = useState(true)
   const [agent, setAgentState] = useState(() => readPref('aiAgent') === 'on')
   const [showHistory, setShowHistory] = useState(false)
+  const composer = useRef<HTMLTextAreaElement>(null)
+  const [seenRequest, setSeenRequest] = useState(0)
+  if (request !== seenRequest) {
+    setSeenRequest(request)
+    if (request) {
+      setAttach(true)
+      setShowHistory(false)
+    }
+  }
+  const opened = useEffectEvent(() => onOpened?.())
+  useEffect(() => {
+    if (!request) return
+    composer.current?.focus()
+    opened()
+  }, [request])
   const log = useRef<HTMLDivElement>(null)
   const busy = chat.busy
-  const attachment = useAttachment(workspace)
+  const active = useActiveText(workspace)
+  const [scope, setScopeState] = useState<AttachScope>(() => ATTACH_SCOPES.find((item) => item === readPref('aiAttachScope')) ?? 'layer')
+  const setScope = (next: AttachScope) => {
+    writePref('aiAttachScope', next)
+    setScopeState(next)
+  }
+  const attachment = chatAttachment(active, scope, workspace.focus?.label ?? null)
   const hasModel = profiles.some((profile) => profile.id === chat.profileId)
 
   const setAgent = (on: boolean) => {
@@ -388,7 +440,7 @@ function AiChat({ workspace, profiles, configured, top, onReadAloud }: {
     const message = draft.trim()
     if (!message || busy || !hasModel) return
     const active = workspace.readActive()
-    const attached = attach ? chatAttachment(active, workspace.focus?.label ?? null) : null
+    const attached = attach ? chatAttachment(active, scope, workspace.focus?.label ?? null) : null
     const variables = { document: active?.document ?? '', section: active?.section ? `Section: ${active.section}` : '', context: attached?.context ?? '' }
     setDraft('')
     void chatStore.send(message, variables, { contextLabel: attached?.sentLabel, agent: agent ? workspace.agent : null })
@@ -398,25 +450,13 @@ function AiChat({ workspace, profiles, configured, top, onReadAloud }: {
     <div className="ai-chat">
       <ReadAloudMenu onReadAloud={onReadAloud}>
       <div className="ai-chat-log" ref={log} {...{ [READ_ROOT]: '' }}>
-        {top}
-        <ModelPicker value={chat.profileId} onChange={(id) => chatStore.setProfile(id)} profiles={profiles} configured={configured} disabled={busy} />
-        <div className="ai-chat-bar">
-          <button type="button" className="link-button" aria-expanded={showHistory} onClick={() => setShowHistory((shown) => !shown)}
-            title="Chats are saved as you go; open an earlier one to read or continue it">
-            {showHistory ? '← Back to chat' : 'History'}
-          </button>
-          {!showHistory && chat.turns.length > 0 && <span className="ai-chat-title">{chatTitle(chat.turns)}</span>}
-          {(chat.turns.length > 0 || showHistory) && (
-            <button type="button" className="link-button" disabled={chat.turns.length === 0 && !showHistory}
-              onClick={() => { chatStore.clear(); setShowHistory(false) }} title="Start a new chat; this one stays in History">New chat</button>
-          )}
-        </div>
         {showHistory && <ChatHistoryList currentId={chat.id} saves={chat.saves} busy={busy} onOpened={() => setShowHistory(false)} />}
         {!showHistory && chat.turns.length === 0 && (
           <p className="lexical-hint">
-            Ask about the text you are working on: feedback, ideas, wording. With “Attach” on, each message includes
-            the selection, or the whole focused file if nothing is selected; the line under the message box shows which. Chats are saved as you go; History lists them. With “Agent” on, it can also read your open files, search
-            the workspace and suggest edits, which appear in the editor for you to accept or reject.
+            Ask about the text you are working on: feedback, ideas, wording. The paperclip chooses what
+            goes with each message; the line under the message box shows exactly what is sent, and selected text always goes
+            first. Chats are saved as you go; History lists them. With the robot (Agent) on, it can also read your open files,
+            search the workspace and suggest edits, which appear in the editor for you to accept or reject.
           </p>
         )}
         {!showHistory && chat.turns.map((turn, index) => (
@@ -447,6 +487,7 @@ function AiChat({ workspace, profiles, configured, top, onReadAloud }: {
       </ReadAloudMenu>
       <form className="ai-chat-composer" onSubmit={(event) => { event.preventDefault(); send() }}>
         <textarea
+          ref={composer}
           value={draft}
           rows={3}
           placeholder="Message… (Enter to send, Shift+Enter for a new line)"
@@ -461,27 +502,43 @@ function AiChat({ workspace, profiles, configured, top, onReadAloud }: {
         />
         {attach && (
           <div className={`ai-chat-attachment ai-chat-attachment-${attachment.kind}`}
-            title={attachment.kind === 'none' ? undefined : `${attachment.kind === 'selection' ? 'The selected text' : 'The whole file'} is sent with each message${attachment.detail ? ` (${attachment.detail})` : ''}. Select text in the editor to send only that.`}>
+            title={attachment.kind === 'none' ? undefined : `Sent with each message: ${attachment.label} (${attachment.detail})`}>
             <span className="ai-chat-attachment-label">{attachment.label}</span>
             {attachment.detail && <span className="ai-chat-attachment-detail">{attachment.detail}</span>}
           </div>
         )}
         <div className="ai-chat-controls">
           <div className="ai-chat-options">
-            <label className="ai-chat-attach" title="Send the selection, or the whole focused file, with each message">
-              <input type="checkbox" checked={attach} onChange={(event) => setAttach(event.target.checked)} />
-              {attachment.kind === 'selection' ? 'Attach selection' : attachment.kind === 'file' ? 'Attach whole file' : 'Attach focused text'}
-            </label>
-            <label className="ai-chat-attach" title="Let the model read open files, search the workspace and suggest edits (Claude or an OpenAI-style model; Settings → Routing → Agent)">
-              <input type="checkbox" checked={agent} onChange={(event) => setAgent(event.target.checked)} />
-              Agent
-            </label>
+            <AttachMenu scope={attach ? scope : null} place={active?.place ?? null}
+              onChoose={(next) => { setAttach(next !== null); if (next) setScope(next) }} />
+            <button type="button" className="icon-button ai-chat-option" aria-pressed={agent} aria-label="Agent" onClick={() => setAgent(!agent)}
+              title={`Agent ${agent ? 'on' : 'off'}: lets the model read open files, search the workspace and suggest edits (needs a model that can use tools)`}>
+              <Bot size={16} aria-hidden="true" />
+            </button>
           </div>
           {busy
             ? <button type="button" onClick={() => chatStore.cancel()}>Stop</button>
             : <button type="submit" className="primary" disabled={!draft.trim() || !hasModel} title={hasModel ? undefined : 'Choose a model for this chat first'}>Send</button>}
         </div>
       </form>
+      <footer className="ai-footer">
+        <div className="ai-footer-line">
+          {serverLine}
+          <ModelPicker value={chat.profileId} onChange={(id) => chatStore.setProfile(id)} profiles={profiles} configured={configured} disabled={busy} />
+        </div>
+        <div className="ai-chat-bar">
+          <button type="button" className="icon-button" aria-expanded={showHistory} onClick={() => setShowHistory((shown) => !shown)}
+            aria-label={showHistory ? 'Back to the chat' : 'Chat history'}
+            title={showHistory ? 'Back to the chat' : 'History: chats are saved as you go; open an earlier one to read or continue it'}>
+            {showHistory ? <ArrowLeft size={15} aria-hidden="true" /> : <History size={15} aria-hidden="true" />}
+          </button>
+          <span className="ai-chat-title">{showHistory ? 'History' : chat.turns.length > 0 ? chatTitle(chat.turns, chat.name) : 'New Chat'}</span>
+          <button type="button" className="icon-button" disabled={chat.turns.length === 0 && !showHistory}
+            onClick={() => { chatStore.clear(); setShowHistory(false) }} aria-label="New chat" title="New chat; this one stays in History">
+            <SquarePen size={15} aria-hidden="true" />
+          </button>
+        </div>
+      </footer>
     </div>
   )
 }
@@ -507,13 +564,12 @@ function MetricsTable({ metrics }: { metrics: TextMetrics }) {
 }
 
 /**
- * What "Attach" would send now, kept current as the selection or focused file changes.
+ * The place and selection "Attach" would send from now, kept current as the selection or focused file changes.
  * Reads after the editor settles (selection changes, typing, clicks), not on every keystroke.
  */
-function useAttachment(workspace: AiWorkspace): ChatAttachment {
-  const read = () => chatAttachment(workspace.readActive(), workspace.focus?.label ?? null)
-  const [attachment, setAttachment] = useState(read)
-  const refresh = useEffectEvent(() => setAttachment(read()))
+function useActiveText(workspace: AiWorkspace): ActiveText | null {
+  const [active, setActive] = useState<ActiveText | null>(() => workspace.readActive())
+  const refresh = useEffectEvent(() => setActive(workspace.readActive()))
   const focusLabel = workspace.focus?.label
 
   useEffect(() => {
@@ -534,5 +590,5 @@ function useAttachment(workspace: AiWorkspace): ChatAttachment {
     }
   }, [focusLabel])
 
-  return attachment
+  return active
 }

@@ -44,6 +44,11 @@ export interface DocumentView {
   layout: ViewLayout
   /** One section on a page of its own (its id, or its title in a one-file document), or null for all of them. */
   page: string | null
+  /** On a section's own page: its draft first, with the notes beside it (shared/units.ts). Not kept in saved views. */
+  readDraft?: boolean
+  /** The step of the writing session showing (shared/sessions.ts), and the layers beside the page in it. Set as it is shown; never kept. */
+  session?: 'read' | 'write' | 'compare'
+  side?: ViewKind[]
   /** Sections left out of this view. */
   hidden: string[]
   /** Layers left out of this view: no tab over the document or beside an open section (their text stays). Never the primary one. */
@@ -137,6 +142,7 @@ export function normalizeView(value: unknown, layers: readonly string[]): Docume
     primaryWidth: clampWidth(raw.primaryWidth),
     layout: raw.layout === 'stacked' ? 'stacked' : 'side',
     page: typeof raw.page === 'string' && raw.page ? raw.page : null,
+    ...(raw.readDraft === true && typeof raw.page === 'string' && raw.page ? { readDraft: true } : {}),
     hidden: [...new Set(strings(raw.hidden))],
     hiddenLayers: [...new Set(strings(raw.hiddenLayers))].filter((kind) => kinds.includes(kind) && kind !== primary),
     layerOrder: [...new Set(strings(raw.layerOrder))].filter((kind) => kinds.includes(kind)),

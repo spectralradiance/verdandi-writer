@@ -45,7 +45,9 @@ const hasFiles = (event: DragEvent) => event.dataTransfer.types.includes('Files'
  */
 export function GalleryCell({ folder, readOnly, initialText, register, editor, label }: GalleryCellProps) {
   const [text, setText] = useState(initialText)
-  const [editing, setEditing] = useState(false)
+  const [editingText, setEditing] = useState(false)
+  // Locked while its text was open for editing: back to the images.
+  const editing = editingText && !readOnly
   const [error, setError] = useState<string | null>(null)
   const [dropping, setDropping] = useState(false)
   const [handle, setHandle] = useState<MarkdownEditorHandle | null>(null)
@@ -61,8 +63,9 @@ export function GalleryCell({ folder, readOnly, initialText, register, editor, l
         setText(next)
       },
       replaceAll: (next: string) => {
-        editorHandle.replaceAll(next)
+        const replaced = editorHandle.replaceAll(next)
         setText(next)
+        return replaced
       },
     })
   }, [register])

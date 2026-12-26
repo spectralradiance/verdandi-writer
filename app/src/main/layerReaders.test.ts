@@ -12,7 +12,8 @@ import { fieldText, finishedText, parseFieldText, undeclaredCallouts } from '../
 import { exportMarkdown, plainLinks } from './exporter'
 import { BackupStore, PathGuard } from './fileService'
 import { sectionId } from '../shared/layerFiles'
-import { addAttachments, convertFileToFolder, readLayerDocument, setSectionFields } from './layerDocument'
+import { unitFieldChange } from '../shared/units'
+import { addAttachments, addSession, convertFileToFolder, readLayerDocument, readSessions, removeSession, setOwnWords, setSectionFields, setTrackUnits, writeLayerDocument } from './layerDocument'
 import { searchableText } from './searchIndex'
 
 const LAYERS = ['notes', 'outline']
@@ -151,6 +152,64 @@ describe('section fields edited in the app', () => {
     expect(parseFieldText('a: b')).toBe('a: b')
     expect(parseFieldText('[unclosed')).toBe('[unclosed')
     expect(parseFieldText('')).toBeNull()
+  })
+
+  it('keeps units’ marks through a save, and shows them only when asked', async () => {
+    const parent = await mkdtemp(path.join(tmpdir(), 'verdandi-units-'))
+    const folder = path.join(parent, 'Eras')
+    await mkdir(folder)
+    const main = path.join(folder, 'Eras.md')
+    const written = '---\nverdandi: document\nsections:\n  One: {level: 1, chapter: 1}\n---\n## One\n\nFirst.\n'
+    await writeFile(main, written)
+    const backups = new BackupStore(await mkdtemp(path.join(tmpdir(), 'verdandi-backups-')), new PathGuard(() => [tmpdir()]))
+    const before = await readLayerDocument(folder)
+    expect(before.trackUnits).toBeUndefined()
+    // Opening a document changes nothing in it.
+    expect(await readFile(main, 'utf8')).toBe(written)
+
+    const tracked = await setTrackUnits(folder, true, before.mtimeMs, backups)
+    await expect(setTrackUnits(folder, false, before.mtimeMs, backups)).rejects.toThrow(/changed on disk/)
+    const one = sectionId('One', 1)
+    const read = await setSectionFields(folder, one, unitFieldChange({ reading: 'reduce' }, '2027-02-03'), tracked.mtimeMs, backups)
+    const done = await setSectionFields(folder, one, unitFieldChange({ status: 'done' }, '2027-02-03'), read.mtimeMs, backups)
+    const now = await readLayerDocument(folder)
+    expect(now.trackUnits).toBe(true)
+    const saved = await writeLayerDocument(folder, { path: folder, text: now.text.replace('First.', 'Mine.'), format: now.format, expectedMtimeMs: done.mtimeMs }, backups)
+    expect(saved.ok).toBe(true)
+    expect(await readFile(main, 'utf8')).toBe('---\nverdandi: document\nsections:\n  One: {level: 1, chapter: 1, reading: reduce, status: done, done: 2027-02-03}\ntrack-units: true\n---\n## One\n\nMine.\n')
+    await setTrackUnits(folder, false, null, backups)
+    expect(await readFile(main, 'utf8')).toContain('reading: reduce')
+    expect((await readLayerDocument(folder)).trackUnits).toBeUndefined()
+  })
+
+  it('keeps writing sessions beside the document, and “my words only” in it', async () => {
+    const parent = await mkdtemp(path.join(tmpdir(), 'verdandi-sessions-'))
+    const folder = path.join(parent, 'Book')
+    await mkdir(folder)
+    const main = path.join(folder, 'Book.md')
+    const written = '---\nverdandi: document\n---\n## One\n\nFirst.\n'
+    await writeFile(main, written)
+    const backups = new BackupStore(await mkdtemp(path.join(tmpdir(), 'verdandi-backups-')), new PathGuard(() => [tmpdir()]))
+    const file = path.join(folder, '.verdandi', 'sessions.yaml')
+
+    expect(await readSessions(folder)).toEqual([])
+    // Two at once: neither is lost.
+    await Promise.all([addSession(folder, { date: '2027-01-26', unit: 'One', minutes: 20 }), addSession(folder, { date: '2027-01-25', unit: 'One', paper: true })])
+    expect((await readSessions(folder)).map((record) => record.date)).toEqual(['2027-01-25', '2027-01-26'])
+    expect(await readFile(main, 'utf8')).toBe(written)
+    await expect(removeSession(folder, 0, '2027-01-26', 'One')).rejects.toThrow(/has changed/)
+    expect(await removeSession(folder, 0, '2027-01-25', 'One')).toHaveLength(1)
+
+    await writeFile(file, 'sessions: {broken')
+    await expect(addSession(folder, { date: '2027-01-27', unit: 'One' })).rejects.toThrow(/left as it is/)
+    expect(await readFile(file, 'utf8')).toBe('sessions: {broken')
+
+    const before = await readLayerDocument(folder)
+    expect(before.ownWords).toBeUndefined()
+    const { mtimeMs } = await setOwnWords(folder, true, before.mtimeMs, backups)
+    expect((await readLayerDocument(folder)).ownWords).toBe(true)
+    await setOwnWords(folder, false, mtimeMs, backups)
+    expect(await readFile(main, 'utf8')).toBe(written)
   })
 
   it('changes a section’s fields in the main file, keeping its comments and the text', async () => {

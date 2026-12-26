@@ -44,14 +44,20 @@ const AHEAD = 3
 /** The utterance with its Greek and the like spelled as a voice can say them. */
 const sayable = (utterance: Utterance<Voice>, text = utterance.text): Utterance<Voice> => ({ ...utterance, text: pronounceable(text) })
 
+/** The pause after a piece that asks for one, while it lasts. */
+let pausing: ReturnType<typeof setTimeout> | undefined
+
 /** Passes each sentence to Kokoro or to Web Speech, by its voice. */
 const engine: SpeechEngine<Voice> = {
-  speak(piece, on) {
+  speak(piece, events) {
     const utterance = sayable(piece)
+    const pause = speaker.segment()?.pause
+    const on = pause ? { ...events, end: () => { pausing = setTimeout(events.end, pause / piece.rate) } } : events
     if (isKokoro(utterance.voice)) kokoro.speak(utterance as Utterance<KokoroVoice>, on)
     else webSpeechEngine()?.speak(utterance as Utterance<SpeechSynthesisVoice>, on)
   },
   cancel() {
+    clearTimeout(pausing)
     kokoro.cancel()
     webSpeechEngine()?.cancel()
   },

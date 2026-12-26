@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { MarkdownEditorHandle, SpeechPlace } from './editor/MarkdownEditor'
-import { domSource, editorSource, READ_ROOT, READ_TEXT } from './readingSources'
+import { domSource, editorSource, READ_ROOT, READ_TEXT, selectedTextSource } from './readingSources'
 
 const texts = (pieces: { text: string }[]) => pieces.map((piece) => piece.text)
 
@@ -51,6 +51,23 @@ describe('editorSource', () => {
     const { ref } = fakeEditor({ id: 1, offset: 999 })
     const { pieces, index } = editorSource(ref).gather(null)
     expect(pieces[index].text).toMatch(/^The second section/)
+  })
+})
+
+describe('selectedTextSource', () => {
+  it('reads only what is selected, cutting sentences where the selection does, and again from the same place', () => {
+    const text = 'One **bold** sentence stands here. A second one follows it. Then a third.'
+    const editor = (start: { id: number; offset: number; end?: number }) => ({
+      speechRows: (from?: SpeechPlace | null) => ({ kind: 'output', rows: [{ id: 4, text }], start: from ? { id: from.id, offset: from.offset } : start }),
+      markSpeechIn: () => {},
+    }) as unknown as MarkdownEditorHandle
+    const source = selectedTextSource({ current: editor({ id: 4, offset: 4, end: text.indexOf(' follows') }) })
+    const { pieces, index } = source.gather(null)
+    expect(texts(pieces)).toEqual(['bold sentence stands here.', 'A second one'])
+    expect(index).toBe(0)
+    expect(source.gather(pieces[1]).index).toBe(1)
+    expect(texts(source.gather(null).pieces)).toEqual(texts(pieces))
+    expect(selectedTextSource({ current: editor({ id: 4, offset: 4, end: 4 }) }).gather(null).pieces).toEqual([])
   })
 })
 
