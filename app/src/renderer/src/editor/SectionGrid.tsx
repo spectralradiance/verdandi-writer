@@ -76,7 +76,7 @@ export interface SectionGridProps {
   ref?: Ref<MarkdownEditorHandle>
   path: string
   initialText: string
-  /** The document's title (its file name), shown above the first section. */
+  /** The document's title (its file name), shown over the left column unless `heading` is given, and above the text in reading mode. */
   title: string
   /** The document's name and save state, over the left column (else its title). */
   heading?: ReactNode
@@ -1462,7 +1462,8 @@ export function SectionGrid({
           </button></>}
         </nav>
       ) : (
-        title && <h1 className="section-doc-title">{title}</h1>
+        // Elsewhere the bar shows it; in reading mode the bar has no name.
+        readingMode && title && <h1 className="section-doc-title">{title}</h1>
       )}
       {pageMode && !readingMode && pageIndex >= 0 && sessions?.next(meta.rows[pageIndex].title ?? '')}
       {meta.rows.map((rowMeta, index) => {

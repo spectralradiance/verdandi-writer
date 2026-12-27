@@ -3591,6 +3591,9 @@ button.section-bar-title:hover {
   align-items: stretch;
   gap: 2px;
   flex: none;
+  /* The same height over both columns, so their lines meet; as tall as the other panels' tab rows. */
+  box-sizing: border-box;
+  min-height: var(--tab-row, 36px);
   /* Tabs that don't fit go on to another row, rather than off the edge. */
   flex-wrap: wrap;
   row-gap: 0;
@@ -3602,12 +3605,6 @@ button.section-bar-title:hover {
 
 .section-side-close {
   color: var(--muted);
-}
-
-/* The layer tabs over the document: as tall as the other panels' tab rows. */
-.section-main-tabs {
-  box-sizing: border-box;
-  min-height: var(--tab-row);
 }
 
 /* By the document's name: the layers column, and managing the layers. */
@@ -3707,6 +3704,8 @@ button.section-bar-title:hover {
   /* Sticky offsets count from inside the grid's 8px top padding, as the bar's does
      (the bar is over the left column only). */
   top: -8px;
+  /* Up over that padding before any scrolling too, level with the bar. */
+  margin-top: -8px;
   height: var(--view-height, 100vh);
   min-width: 0;
   overflow: hidden;
