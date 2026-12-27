@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react'
 
 import type { ChatSummary } from '../../shared/chat'
+import { folderName } from '../../shared/format'
+import { samePath } from '../../shared/paths'
 import { chatStore } from './chatStore'
 import { errorMessage } from './target'
 
 interface ChatHistoryListProps {
+  /** The open document, whose chats are listed first; null when none is open. */
+  document: string | null
   /** The open chat, marked in the list. */
   currentId: string
   /** Goes up when a chat is saved, so the list refreshes. */
@@ -13,6 +17,9 @@ interface ChatHistoryListProps {
   busy: boolean
   onOpened: () => void
 }
+
+/** A document's name, from its path. */
+export const documentName = (path: string) => folderName(path).replace(/\.[^.\s]+$/, '')
 
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString()
 
@@ -28,9 +35,10 @@ export function chatDate(iso: string, now = new Date()): string {
     : { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
-/** Saved chats, newest first: open one to read or continue it, or delete it. */
-export function ChatHistoryList({ currentId, saves, busy, onOpened }: ChatHistoryListProps) {
+/** Saved chats, newest first, the open document's or all of them: open one to read or continue it, or delete it. */
+export function ChatHistoryList({ document, currentId, saves, busy, onOpened }: ChatHistoryListProps) {
   const [chats, setChats] = useState<ChatSummary[] | null>(null)
+  const [everything, setEverything] = useState(false)
   const [filter, setFilter] = useState('')
   const [message, setMessage] = useState<string | null>(null)
 
@@ -49,18 +57,27 @@ export function ChatHistoryList({ currentId, saves, busy, onOpened }: ChatHistor
   }
 
   const words = filter.trim().toLowerCase()
-  const shown = (chats ?? []).filter((chat) => !words || chat.title.toLowerCase().includes(words))
+  const all = everything || !document
+  const listed = (chats ?? []).filter((chat) => all || (chat.document && samePath(chat.document, document)))
+  const shown = listed.filter((chat) => !words || `${chat.title} ${all && chat.document ? documentName(chat.document) : ''}`.toLowerCase().includes(words))
 
   return (
     <div className="chat-history">
-      {(chats?.length ?? 0) > 8 && (
-        <input className="chat-history-filter" value={filter} placeholder="Filter by title" aria-label="Filter chats"
+      {document && (
+        <div className="lexical-tabs chat-history-tabs" role="tablist" aria-label="Which chats">
+          <button type="button" role="tab" aria-selected={!all} onClick={() => setEverything(false)} title={`Chats about “${documentName(document)}”`}>This document</button>
+          <button type="button" role="tab" aria-selected={all} onClick={() => setEverything(true)}>All chats</button>
+        </div>
+      )}
+      {listed.length > 8 && (
+        <input className="chat-history-filter" value={filter} placeholder={all ? 'Filter by title or document' : 'Filter by title'} aria-label="Filter chats"
           onChange={(event) => setFilter(event.target.value)} />
       )}
       {message && <p className="lexical-message status-error">{message}</p>}
       {chats === null ? <p className="lexical-hint">Loading…</p>
         : chats.length === 0 ? <p className="lexical-hint">No saved chats yet. Each chat is saved as you go.</p>
-          : shown.length === 0 ? <p className="lexical-hint">No chat has those words in its title.</p>
+          : listed.length === 0 ? <p className="lexical-hint">No chats about this document yet. The rest are under All chats.</p>
+          : shown.length === 0 ? <p className="lexical-hint">No chat matches those words.</p>
             : (
               <ul>
                 {shown.map((chat) => (
@@ -69,7 +86,7 @@ export function ChatHistoryList({ currentId, saves, busy, onOpened }: ChatHistor
                       disabled={busy || chat.id === currentId} title={busy ? 'Wait for the reply to finish, or stop it' : chat.title}>
                       <span className="chat-history-title">{chat.title}</span>
                       <span className="chat-history-meta">
-                        {chatDate(chat.updatedAt)} · {chat.messages} {chat.messages === 1 ? 'message' : 'messages'}
+                        {all ? `${chat.document ? documentName(chat.document) : 'No document'} · ` : ''}{chatDate(chat.updatedAt)} · {chat.messages} {chat.messages === 1 ? 'message' : 'messages'}
                         {chat.model ? ` · ${chat.model}` : ''}
                         {chat.id === currentId ? ' · open' : ''}
                       </span>

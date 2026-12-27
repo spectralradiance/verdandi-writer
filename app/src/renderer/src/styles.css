@@ -1848,8 +1848,8 @@ button[aria-pressed='true'] {
 
 .ai-chat-options {
   display: flex;
+  flex: none;
   gap: 4px;
-  margin-right: auto;
 }
 
 .ai-chat-option {
@@ -2917,13 +2917,13 @@ button.primary {
   border-bottom: none;
 }
 
-/* Under the Tools and Chat tabs alike: the server's state, the model, and the chat's history. */
+/* Under the Tools tab: the server's state and the model (the chat has them by its message box). */
 .ai-footer {
   display: flex;
   flex: none;
   flex-direction: column;
   gap: 8px;
-  padding: 8px 12px;
+  padding: 8px;
   border-top: 1px solid var(--border);
 }
 
@@ -2934,44 +2934,32 @@ button.primary {
   align-items: stretch;
 }
 
-.ai-footer .ai-server-line {
-  flex: none;
-  width: auto;
-  margin: 0;
-}
-
-.ai-footer .ai-field {
+/* The model takes the room left, by the server's state. */
+.ai-footer .ai-field,
+.ai-chat-controls .ai-field {
   flex: 1;
   min-width: 0;
   margin: 0;
 }
 
-.ai-footer .ai-field select {
+.ai-footer .ai-field select,
+.ai-chat-controls .ai-field select {
   width: 100%;
   min-width: 0;
+  text-overflow: ellipsis;
 }
 
-/* AI server: a line in the AI panel, and the Server tab of AI settings */
+/* AI server: an icon with its state as a dot in the AI panel, and the Server tab of AI settings */
 
-.ai-server-line {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  margin: 0 0 10px;
-  padding: 5px 8px;
-  overflow: hidden;
-  background: var(--raised);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  color: var(--text);
-  font-size: 12px;
-  text-align: left;
-  white-space: nowrap;
+.ai-server-button {
+  position: relative;
 }
 
-.ai-server-line:hover {
-  border-color: var(--accent);
+.ai-server-button .dot {
+  position: absolute;
+  right: 2px;
+  bottom: 3px;
+  box-shadow: 0 0 0 2px var(--surface);
 }
 
 .ai-server-muted {
@@ -5019,7 +5007,7 @@ div.session-wide {
   white-space: nowrap;
 }
 
-/* AI chat: the bar above the conversation (History, title, New chat) and the saved-chats list */
+/* AI chat: the line over the message box (History, title, New chat) and the saved-chats list */
 .ai-chat-bar {
   display: flex;
   gap: 8px;
@@ -5035,6 +5023,11 @@ div.session-wide {
   color: var(--muted);
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.chat-history-tabs {
+  margin-bottom: 6px;
+  padding: 0;
 }
 
 .chat-history ul {

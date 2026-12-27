@@ -1,3 +1,4 @@
+import { Server } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 
 import { describeGpu, formatMegabytes } from '../../shared/format'
@@ -11,15 +12,16 @@ export const SERVER_STATE_LABEL: Record<SidecarState, string> = {
   stopped: 'AI server stopped',
 }
 
-/** The server's state for the AI panel's footer (more in its tooltip), and a way to its settings tab. */
-export function AiServerLine({ status, onOpen }: { status: SidecarStatus | null; onOpen: () => void }) {
+/** The server's state by the AI panel's model: an icon with a dot (in words in its tooltip), and a way to its settings tab. */
+export function AiServerButton({ status, onOpen }: { status: SidecarStatus | null; onOpen: () => void }) {
   const state = status?.state ?? 'starting'
   const ollama = status?.health?.providers.find((provider) => provider.id === 'ollama')
   const note = state !== 'online' ? status?.error ?? '' : ollama?.configured ? 'Ollama running' : 'cloud only (Ollama not running)'
   return (
-    <button type="button" className="ai-server-line" onClick={onOpen} title={`${note ? `${note} · ` : ''}Click for server, GPU and provider settings`}>
+    <button type="button" className="icon-button ai-chat-option ai-server-button" onClick={onOpen} aria-label={SERVER_STATE_LABEL[state]}
+      title={`${SERVER_STATE_LABEL[state]}${note ? ` · ${note}` : ''} · Click for server, GPU and provider settings`}>
+      <Server size={16} aria-hidden="true" />
       <span className={`dot dot-${state}`} aria-hidden="true" />
-      <span>{SERVER_STATE_LABEL[state]}</span>
     </button>
   )
 }

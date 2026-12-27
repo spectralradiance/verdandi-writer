@@ -1,5 +1,6 @@
 import type { AiContentBlock, AiEvent, AiMessage, AiRunRequest } from '../../shared/ai'
 import { type ChatTurn, messageToName, nameFromReply, type SavedChat } from '../../shared/chat'
+import { documentPath, movedPath, samePath } from '../../shared/paths'
 import { AGENT_TOOLS, type AgentHost, AgentToolbox } from './agentTools'
 import { readPref, writePref } from './prefs'
 import { errorMessage } from './target'
@@ -10,6 +11,10 @@ export interface ChatState {
   /** Names the chat's file in the history; a new one for each new chat. */
   id: string
   createdAt: string
+  /** The document the chat is about; null in an old chat until its next message, or when nothing is open. */
+  document: string | null
+  /** The document open in the window, whose chats these are. */
+  place: string | null
   /** The model's summary of the first message; null until it has written one. */
   name: string | null
   /** The model profile the chat uses; null until one is chosen. Saved with the chat. */
@@ -26,8 +31,10 @@ const MAX_STEPS = 30
 
 /** Saving waits this long after a change, so a streaming reply is saved about once a second. */
 const SAVE_DELAY_MS = 1000
-/** The open chat's id, so it reopens after the window reloads or the app restarts. */
-const OPEN_CHAT_PREF = 'aiChat'
+/** The chat last open in each document (path → id, or '' for a new chat), so it comes back with the document. */
+const OPEN_CHATS_PREF = 'aiChats'
+/** The one open chat, from before each document had its own: shown once more, then forgotten. */
+const OLD_OPEN_CHAT_PREF = 'aiChat'
 /** The model last chosen for a chat, which a new chat starts with. */
 const CHAT_MODEL_PREF = 'aiChatModel'
 
@@ -35,14 +42,14 @@ function newChatId(): string {
   return `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`
 }
 
-function emptyChat(): ChatState {
-  return { id: newChatId(), createdAt: new Date().toISOString(), name: null, profileId: readPref(CHAT_MODEL_PREF), turns: [], busy: false, saves: 0 }
+function emptyChat(place: string | null): ChatState {
+  return { id: newChatId(), createdAt: new Date().toISOString(), document: place, place, name: null, profileId: readPref(CHAT_MODEL_PREF), turns: [], busy: false, saves: 0 }
 }
 
 // The conversation lives outside React so it survives switching side-panel drawers, and
 // keeps streaming while the AI panel is closed. It is saved as it changes (chats/ in the
 // app's data folder) and reopened when the window loads.
-let state: ChatState = emptyChat()
+let state: ChatState = emptyChat(null)
 const listeners = new Set<() => void>()
 /**
  * The conversation as the model sees it: user messages as rendered from the prompt
@@ -66,7 +73,26 @@ let stopRequested = false
 let generation = 0
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null
-let restored = false
+/** The open document changed while a reply was running: its own chat opens once that ends. */
+let waiting = false
+/** Goes up with each change of chat, so a slower one still loading gives way. */
+let opening = 0
+
+const pathKey = (path: string | null) => (path ?? '').toLowerCase()
+
+function openChats(): Record<string, string> {
+  try {
+    return (JSON.parse(readPref(OPEN_CHATS_PREF) ?? '{}') ?? {}) as Record<string, string>
+  } catch {
+    return {}
+  }
+}
+
+/** Remembers which chat is open in a document; '' is a new one. */
+function remember(document: string | null, id: string) {
+  const open = openChats()
+  if (open[pathKey(document)] !== id) writePref(OPEN_CHATS_PREF, JSON.stringify({ ...open, [pathKey(document)]: id }))
+}
 
 function set(next: Partial<ChatState>) {
   state = { ...state, ...next }
@@ -83,10 +109,10 @@ function scheduleSave() {
 function saveNow() {
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = null
-  const { id, createdAt, name, turns, profileId } = state
+  const { id, createdAt, document, name, turns, profileId } = state
   if (!turns.length || !window.verdandi.chats) return
-  writePref(OPEN_CHAT_PREF, id)
-  void window.verdandi.chats.save({ id, name, createdAt, profileId, turns, transcript }).then(
+  if (document || !state.place) remember(document, id)
+  void window.verdandi.chats.save({ id, name, createdAt, document, profileId, turns, transcript }).then(
     () => { if (state.id === id) set({ saves: state.saves + 1 }) },
     () => {},
   )
@@ -107,15 +133,64 @@ export function reopen(chat: Pick<SavedChat, 'turns' | 'transcript'>): { turns: 
   return { turns, transcript: messages }
 }
 
-/** Opens the chat that was open last, once, if nothing has been said in this window yet. */
-function restore() {
-  if (restored) return
-  restored = true
-  const id = readPref(OPEN_CHAT_PREF)
-  if (!id || !window.verdandi.chats) return
-  void window.verdandi.chats.load(id).then((chat) => {
-    if (chat && !state.turns.length && !state.busy) void chatStore.open(chat.id, chat)
-  }, () => {})
+/** Saves what has changed since the last save, before another chat takes its place. A chat only read keeps its date. */
+function saveChanges() {
+  if (saveTimer) saveNow()
+}
+
+function showNew() {
+  saveChanges()
+  reset()
+  set({ ...emptyChat(state.place), saves: state.saves + 1 })
+}
+
+function show(chat: SavedChat) {
+  saveChanges()
+  reset()
+  const reopened = reopen(chat)
+  transcript = reopened.transcript
+  if (chat.document) remember(chat.document, chat.id)
+  // A chat saved before chats kept their model has none: it is chosen again before the next message.
+  set({
+    id: chat.id, createdAt: chat.createdAt, document: chat.document ?? null, name: chat.name ?? null, profileId: chat.profileId ?? null,
+    turns: reopened.turns, busy: false, saves: state.saves + 1,
+  })
+  // Opening it changed nothing worth saving.
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = null
+}
+
+/** Shows the open document's chat: the one last open there, else its newest, else a new one. */
+async function followDocument() {
+  const mine = ++opening
+  const place = state.place
+  const elsewhere = () => pathKey(state.document) !== pathKey(place)
+  waiting = state.busy && elsewhere()
+  if (state.busy) return
+  const chats = window.verdandi.chats
+  const old = readPref(OLD_OPEN_CHAT_PREF)
+  if (place) writePref(OLD_OPEN_CHAT_PREF, null)
+  let id: string | undefined = old ?? openChats()[pathKey(place)]
+  let chat: SavedChat | null = null
+  try {
+    if (id === undefined && place) id = (await chats?.list())?.find((item) => item.document && samePath(item.document, place))?.id
+    if (id && id !== state.id) chat = await chats?.load(id) ?? null
+  } catch {
+    // Its chats can't be read now: a new one.
+  }
+  if (mine !== opening) return
+  if (state.busy) {
+    waiting = elsewhere()
+    return
+  }
+  if (id && id === state.id) return
+  if (chat) show(chat)
+  else if (state.turns.length || elsewhere()) showNew()
+}
+
+/** Once a reply and the chat's naming are done, goes to the chat of a document opened meanwhile. */
+function settle() {
+  if (waiting && !state.busy && !namingRun) void followDocument()
 }
 
 function updateLast(change: (turn: ChatTurn) => ChatTurn) {
@@ -193,7 +268,10 @@ async function start(request: AiRunRequest, handle: (event: AiEvent) => void, on
  */
 async function nameChat() {
   const message = messageToName(state.turns)
-  if (state.name || namingRun || !message || !state.profileId) return
+  if (state.name || namingRun || !message || !state.profileId) {
+    settle()
+    return
+  }
   const started = generation
   let reply = ''
   let run: string | null = null
@@ -209,6 +287,7 @@ async function nameChat() {
       end()
       const name = event.type === 'done' ? nameFromReply(reply) : null
       if (name && generation === started) set({ name })
+      settle()
     }, (id) => {
       run = id
       if (generation === started) namingRun = id
@@ -216,6 +295,7 @@ async function nameChat() {
     })
   } catch {
     // It keeps the name made from the message.
+    settle()
   }
 }
 
@@ -304,7 +384,6 @@ function reset() {
 export const chatStore = {
   subscribe(listener: () => void): () => void {
     ensureSubscribed()
-    restore()
     listeners.add(listener)
     return () => listeners.delete(listener)
   },
@@ -319,6 +398,8 @@ export const chatStore = {
     stopRequested = false
     set({
       busy: true,
+      // An old chat with no document becomes this one's when it goes on here.
+      document: state.document ?? state.place,
       turns: [
         ...state.turns,
         { role: 'user', text: message, parts: [], context: options.contextLabel, agent: Boolean(options.agent) },
@@ -330,6 +411,8 @@ export const chatStore = {
       if (generation !== started) return
       updateLast((turn) => ({ ...turn, status, error }))
       set({ busy: false })
+      // A finished reply may still name the chat (nameChat), which settles after.
+      if (status !== 'done') settle()
     }
 
     let rendered: { system: string; messages: AiMessage[] }
@@ -412,34 +495,47 @@ export const chatStore = {
 
   /** Starts a new chat. The one that was open stays in the history. */
   clear() {
-    if (state.turns.length) saveNow()
-    reset()
-    writePref(OPEN_CHAT_PREF, null)
-    set(emptyChat())
+    opening += 1
+    waiting = false
+    remember(state.place, '')
+    showNew()
+  },
+
+  /** The window has another document open (or none): its own chat takes this one's place, after a running reply ends. */
+  setDocument(path: string | null) {
+    const place = path ? documentPath(path) : null
+    set({ place })
+    void followDocument()
+  },
+
+  /** A document, or a folder around some, was renamed: their chats go with them. */
+  moved(from: string, to: string) {
+    const old = documentPath(from)
+    const now = documentPath(to)
+    const go = (path: string | null) => path && movedPath(path, old, now)
+    writePref(OPEN_CHATS_PREF, JSON.stringify(Object.fromEntries(Object.entries(openChats()).map(([path, id]) => [pathKey(go(path)), id]))))
+    set({ document: go(state.document), place: go(state.place) })
+    void window.verdandi.chats?.moved(old, now).catch(() => {})
   },
 
   /** Opens a saved chat to read or continue; the open one is saved first. Not while a reply is running. */
-  async open(id: string, loaded?: SavedChat) {
+  async open(id: string) {
     if (state.busy || id === state.id) return
-    const chat = loaded ?? await window.verdandi.chats.load(id)
+    const mine = ++opening
+    const chat = await window.verdandi.chats.load(id)
     if (!chat) throw new Error('That chat could not be found. It may have been deleted.')
-    if (state.busy) return
-    if (state.turns.length) saveNow()
-    reset()
-    const reopened = reopen(chat)
-    transcript = reopened.transcript
-    writePref(OPEN_CHAT_PREF, chat.id)
-    // A chat saved before chats kept their model has none: it is chosen again before the next message.
-    set({ id: chat.id, createdAt: chat.createdAt, name: chat.name ?? null, profileId: chat.profileId ?? null, turns: reopened.turns, busy: false, saves: state.saves + 1 })
+    if (state.busy || mine !== opening) return
+    show(chat)
   },
 
   /** Deletes a saved chat; deleting the open one starts a new chat. */
   async remove(id: string) {
     if (id === state.id) {
       if (state.busy) return
+      opening += 1
+      remember(state.document ?? state.place, '')
       reset()
-      writePref(OPEN_CHAT_PREF, null)
-      set(emptyChat())
+      set(emptyChat(state.place))
     }
     await window.verdandi.chats.remove(id)
     set({ saves: state.saves + 1 })

@@ -11,6 +11,7 @@ import { isWithin, samePath } from '../../shared/paths'
 import { DocumentPane, type DocumentInfo, type DocumentPaneHandle } from './DocumentPane'
 import { ExportDialog } from './ExportDialog'
 import { type AiWorkspace, AiPanel } from './AiPanel'
+import { chatStore } from './chatStore'
 import type { WordInContext } from './editor/MarkdownEditor'
 import { LexiconPanel, type LexiconRequest } from './LexiconPanel'
 import { type Drawer, SIDE_TABS, SidePanel } from './SidePanel'
@@ -178,6 +179,10 @@ export function App() {
     setActive(next ? { path: next.path } : null)
   }, [])
 
+  // The AI panel's chats are the open document's, whether or not the panel is showing.
+  const targetPath = target?.path ?? null
+  useEffect(() => chatStore.setDocument(targetPath), [targetPath])
+
   const open = useCallback(async (next: OpenTarget) => {
     if (sameTarget(target, next)) return
     const saved = await flushAll()
@@ -224,6 +229,7 @@ export function App() {
   }, [converted])
 
   const onConverted = useCallback((folder: string, original: string) => {
+    chatStore.moved(original, folder)
     changeTarget({ path: folder })
     setConverted({ folder, original })
   }, [changeTarget])
@@ -235,6 +241,7 @@ export function App() {
     try {
       const file = await window.verdandi.documents.undoConvert(converted.folder)
       setKeptFiles((current) => new Set([...current, file.toLowerCase()]))
+      chatStore.moved(converted.folder, file)
       changeTarget({ path: file })
     } catch (error) {
       window.alert(errorMessage(error))
@@ -259,6 +266,7 @@ export function App() {
       const renamed = await window.verdandi.folders.rename(folder, name)
       // Open files inside the folder keep working at their new location.
       const remap = (path: string) => (isWithin(path, folder) ? renamed + path.slice(folder.replace(/[\\/]+$/, '').length) : path)
+      chatStore.moved(folder, renamed)
       if (target) changeTarget({ path: remap(target.path) })
       setWorkspace(await window.verdandi.workspace.get())
       setReloadToken((token) => token + 1)
@@ -275,6 +283,7 @@ export function App() {
     }
     try {
       const renamed = await window.verdandi.files.rename(file, name)
+      chatStore.moved(file, renamed)
       if (isOpen) changeTarget({ path: renamed })
     } catch (error) {
       window.alert(errorMessage(error))

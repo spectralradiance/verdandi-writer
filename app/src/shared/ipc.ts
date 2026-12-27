@@ -533,7 +533,9 @@ export interface VerdandiApi {
     list(): Promise<ChatSummary[]>
     load(id: string): Promise<SavedChat | null>
     /** Returns the chat's summary, or null when it has no messages yet (and so isn't kept). */
-    save(chat: Pick<SavedChat, 'id' | 'name' | 'createdAt' | 'profileId' | 'turns' | 'transcript'>): Promise<ChatSummary | null>
+    save(chat: Pick<SavedChat, 'id' | 'name' | 'createdAt' | 'document' | 'profileId' | 'turns' | 'transcript'>): Promise<ChatSummary | null>
+    /** Keeps chats with their document when it, or a folder around it, is renamed. */
+    moved(from: string, to: string): Promise<void>
     remove(id: string): Promise<void>
   }
   /** Models in Ollama, managed through its API from the main process. */
@@ -677,6 +679,7 @@ export const IPC = {
   chatsList: 'chats:list',
   chatsLoad: 'chats:load',
   chatsSave: 'chats:save',
+  chatsMoved: 'chats:moved',
   chatsRemove: 'chats:remove',
   ollamaStatus: 'ollama:status',
   ollamaPull: 'ollama:pull',

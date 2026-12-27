@@ -50,6 +50,19 @@ describe('ChatHistory', () => {
     expect((await history.list())[0].title).toBe('Check the Ending of This for Me')
   })
 
+  it('moves chats with their document, or a folder around it, and keeps their dates', async () => {
+    const save = (id: string, document: string | null) => history.save({ id, document, createdAt: '2026-11-30T10:00:00Z', turns: turns('Deep?'), transcript: [] })
+    await save('hhhhhhhh-8', 'C:\\w\\River')
+    await save('iiiiiiii-9', 'C:\\w\\Riverside')
+    await save('jjjjjjjj-0', null)
+    const dates = (await history.list()).map((chat) => chat.updatedAt)
+    void history.moved('c:\\w\\river', 'C:\\w\\Stream')
+    const list = await history.list()
+    expect(Object.fromEntries(list.map((chat) => [chat.id, chat.document]))).toEqual({ 'hhhhhhhh-8': 'C:\\w\\Stream', 'iiiiiiii-9': 'C:\\w\\Riverside', 'jjjjjjjj-0': null })
+    expect(list.map((chat) => chat.updatedAt)).toEqual(dates)
+    expect((await history.load('hhhhhhhh-8'))?.document).toBe('C:\\w\\Stream')
+  })
+
   it('does not keep a chat with no messages', async () => {
     expect(await history.save({ id: 'dddddddd-4', createdAt: '2026-11-30T10:00:00Z', turns: [], transcript: [] })).toBeNull()
     expect(await history.list()).toEqual([])

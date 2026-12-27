@@ -2,19 +2,20 @@ import { type ReactNode, useCallback, useEffect, useEffectEvent, useRef, useStat
 
 import type { AiEvent, AiProfile, AiSettingsState, AiTask } from '../../shared/ai'
 import { chatTitle } from '../../shared/chat'
+import { samePath } from '../../shared/paths'
 import type { SidecarStatus } from '../../shared/ipc'
 import { describeMetrics, measureText, type TextMetrics } from '../../shared/readability'
 import type { WordInContext } from './editor/MarkdownEditor'
 import { AiMarkdown } from './AiMarkdown'
 import { ReadAloudMenu } from './ReadAloud'
 import { READ_ROOT, type ReadingSource } from './readingSources'
-import { AiServerLine } from './AiServer'
+import { AiServerButton } from './AiServer'
 import type { AiPage } from './AiSettings'
 import type { AgentHost } from './agentTools'
 import { ATTACH_SCOPES, type AttachScope, type ActiveText, chatAttachment } from './chatAttachment'
 import { AttachMenu } from './AttachMenu'
 import { chatStore } from './chatStore'
-import { ChatHistoryList } from './ChatHistoryList'
+import { ChatHistoryList, documentName } from './ChatHistoryList'
 import { readPref, writePref } from './prefs'
 import { errorMessage } from './target'
 import { ArrowLeft, Bot, History, Settings, SquarePen } from 'lucide-react'
@@ -282,7 +283,7 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud, chatRe
     ? `${run.start.provider_label} · ${run.start.model || 'default model'}${run.start.fallback ? ' · fallback' : ''}`
     : ''
 
-  const serverLine = <AiServerLine status={status} onOpen={() => onOpenSettings('ai-server')} />
+  const serverButton = <AiServerButton status={status} onOpen={() => onOpenSettings('ai-server')} />
 
   return (
     <div className="lexical-panel ai-panel" aria-label="AI">
@@ -297,7 +298,7 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud, chatRe
       </div>
 
       {view === 'chat' ? (
-        <AiChat workspace={workspace} profiles={profiles} configured={configured} serverLine={serverLine} onReadAloud={onReadAloud}
+        <AiChat workspace={workspace} profiles={profiles} configured={configured} serverButton={serverButton} onReadAloud={onReadAloud}
           request={chatRequest} onOpened={onChatOpened} />
       ) : (
         <>
@@ -373,7 +374,7 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud, chatRe
         </div>
         <footer className="ai-footer">
           <div className="ai-footer-line">
-            {serverLine}
+            {serverButton}
             <ModelPicker value={profileId} onChange={setProfileId} profiles={profiles} configured={configured} />
           </div>
         </footer>
@@ -384,12 +385,12 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud, chatRe
   )
 }
 
-function AiChat({ workspace, profiles, configured, serverLine, onReadAloud, request, onOpened }: {
+function AiChat({ workspace, profiles, configured, serverButton, onReadAloud, request, onOpened }: {
   workspace: AiWorkspace
   profiles: AiProfile[]
   configured: (providerId: string) => boolean
-  /** The AI server's state, for the footer. */
-  serverLine: ReactNode
+  /** The AI server's state, among the message's options. */
+  serverButton: ReactNode
   onReadAloud?: (source: ReadingSource) => void
   /** Not 0: attach the text and put the cursor in the message box, then call `onOpened`. */
   request: number
@@ -424,6 +425,9 @@ function AiChat({ workspace, profiles, configured, serverLine, onReadAloud, requ
     setScopeState(next)
   }
   const attachment = chatAttachment(active, scope, workspace.focus?.label ?? null)
+  /** Said by the title when the chat isn't the open document's. */
+  const about = chat.turns.length === 0 || !chat.place || (chat.document && samePath(chat.document, chat.place)) ? null
+    : chat.document ? documentName(chat.document) : 'no document yet'
   const hasModel = profiles.some((profile) => profile.id === chat.profileId)
 
   const setAgent = (on: boolean) => {
@@ -450,12 +454,12 @@ function AiChat({ workspace, profiles, configured, serverLine, onReadAloud, requ
     <div className="ai-chat">
       <ReadAloudMenu onReadAloud={onReadAloud}>
       <div className="ai-chat-log" ref={log} {...{ [READ_ROOT]: '' }}>
-        {showHistory && <ChatHistoryList currentId={chat.id} saves={chat.saves} busy={busy} onOpened={() => setShowHistory(false)} />}
+        {showHistory && <ChatHistoryList document={chat.place} currentId={chat.id} saves={chat.saves} busy={busy} onOpened={() => setShowHistory(false)} />}
         {!showHistory && chat.turns.length === 0 && (
           <p className="lexical-hint">
             Ask about the text you are working on: feedback, ideas, wording. The paperclip chooses what
             goes with each message; the line under the message box shows exactly what is sent, and selected text always goes
-            first. Chats are saved as you go; History lists them. With the robot (Agent) on, it can also read your open files,
+            first. Each document has its own chats, saved as you go; History lists them, and all the others. With the robot (Agent) on, it can also read your open files,
             search the workspace and suggest edits, which appear in the editor for you to accept or reject.
           </p>
         )}
@@ -486,6 +490,18 @@ function AiChat({ workspace, profiles, configured, serverLine, onReadAloud, requ
       </div>
       </ReadAloudMenu>
       <form className="ai-chat-composer" onSubmit={(event) => { event.preventDefault(); send() }}>
+        <div className="ai-chat-bar">
+          <button type="button" className="icon-button" aria-expanded={showHistory} onClick={() => setShowHistory((shown) => !shown)}
+            aria-label={showHistory ? 'Back to the chat' : 'Chat history'}
+            title={showHistory ? 'Back to the chat' : 'History: this document’s chats, or all of them; open one to read or continue it'}>
+            {showHistory ? <ArrowLeft size={15} aria-hidden="true" /> : <History size={15} aria-hidden="true" />}
+          </button>
+          <span className="ai-chat-title" title={showHistory || !about ? undefined : chat.document ? `This chat is about “${about}”` : 'From before chats belonged to documents: your next message puts it with this one'}>{showHistory ? 'History' : chat.turns.length > 0 ? chatTitle(chat.turns, chat.name) : 'New Chat'}{!showHistory && about ? ` · ${about}` : ''}</span>
+          <button type="button" className="icon-button" disabled={chat.turns.length === 0 && !showHistory}
+            onClick={() => { chatStore.clear(); setShowHistory(false) }} aria-label="New chat" title="New chat about this document; this one stays in History">
+            <SquarePen size={15} aria-hidden="true" />
+          </button>
+        </div>
         <textarea
           ref={composer}
           value={draft}
@@ -515,30 +531,14 @@ function AiChat({ workspace, profiles, configured, serverLine, onReadAloud, requ
               title={`Agent ${agent ? 'on' : 'off'}: lets the model read open files, search the workspace and suggest edits (needs a model that can use tools)`}>
               <Bot size={16} aria-hidden="true" />
             </button>
+            {serverButton}
           </div>
+          <ModelPicker value={chat.profileId} onChange={(id) => chatStore.setProfile(id)} profiles={profiles} configured={configured} disabled={busy} />
           {busy
             ? <button type="button" onClick={() => chatStore.cancel()}>Stop</button>
             : <button type="submit" className="primary" disabled={!draft.trim() || !hasModel} title={hasModel ? undefined : 'Choose a model for this chat first'}>Send</button>}
         </div>
       </form>
-      <footer className="ai-footer">
-        <div className="ai-footer-line">
-          {serverLine}
-          <ModelPicker value={chat.profileId} onChange={(id) => chatStore.setProfile(id)} profiles={profiles} configured={configured} disabled={busy} />
-        </div>
-        <div className="ai-chat-bar">
-          <button type="button" className="icon-button" aria-expanded={showHistory} onClick={() => setShowHistory((shown) => !shown)}
-            aria-label={showHistory ? 'Back to the chat' : 'Chat history'}
-            title={showHistory ? 'Back to the chat' : 'History: chats are saved as you go; open an earlier one to read or continue it'}>
-            {showHistory ? <ArrowLeft size={15} aria-hidden="true" /> : <History size={15} aria-hidden="true" />}
-          </button>
-          <span className="ai-chat-title">{showHistory ? 'History' : chat.turns.length > 0 ? chatTitle(chat.turns, chat.name) : 'New Chat'}</span>
-          <button type="button" className="icon-button" disabled={chat.turns.length === 0 && !showHistory}
-            onClick={() => { chatStore.clear(); setShowHistory(false) }} aria-label="New chat" title="New chat; this one stays in History">
-            <SquarePen size={15} aria-hidden="true" />
-          </button>
-        </div>
-      </footer>
     </div>
   )
 }

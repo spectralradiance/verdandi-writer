@@ -2,6 +2,7 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promise
 import path from 'node:path'
 
 import { type ChatSummary, type SavedChat, shortTitle, summarize, validChatId } from '../shared/chat'
+import { isWithin, movedPath } from '../shared/paths'
 
 /**
  * The AI panel's chats, kept in <userData>/chats/: one <id>.json per chat plus
@@ -19,6 +20,8 @@ export class ChatHistory {
 
   /** Newest first. */
   async list(): Promise<ChatSummary[]> {
+    // After any save or rename still being written.
+    await this.queue
     // A chat listed before chats were named has its whole first message as its title.
     return (await this.index()).map((chat) => (chat.name ? chat : { ...chat, title: shortTitle(chat.title) })).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   }
@@ -33,7 +36,7 @@ export class ChatHistory {
   }
 
   /** Saves the chat and returns its summary. A chat with no messages isn't kept. */
-  save(chat: Pick<SavedChat, 'id' | 'name' | 'createdAt' | 'profileId' | 'turns' | 'transcript'>): Promise<ChatSummary | null> {
+  save(chat: Pick<SavedChat, 'id' | 'name' | 'createdAt' | 'document' | 'profileId' | 'turns' | 'transcript'>): Promise<ChatSummary | null> {
     if (!validChatId(chat.id)) return Promise.reject(new Error('Invalid chat id.'))
     return this.serial(async () => {
       if (!chat.turns.some((turn) => turn.role === 'user')) return null
@@ -46,6 +49,22 @@ export class ChatHistory {
       const index = (await this.index()).filter((entry) => entry.id !== chat.id)
       await this.writeIndex([...index, summary])
       return summary
+    })
+  }
+
+  /** Points the chats about a document at its new path after it, or a folder around it, was renamed. Their dates stay. */
+  moved(from: string, to: string): Promise<void> {
+    return this.serial(async () => {
+      const index = await this.index()
+      const affected = (document: string | null | undefined): document is string => Boolean(document && isWithin(document, from))
+      if (!index.some((entry) => affected(entry.document))) return
+      for (const entry of index) {
+        if (!affected(entry.document)) continue
+        entry.document = movedPath(entry.document, from, to)
+        const chat = await this.load(entry.id)
+        if (chat) await this.write(this.file(entry.id), JSON.stringify({ ...chat, document: entry.document }))
+      }
+      await this.writeIndex(index)
     })
   }
 

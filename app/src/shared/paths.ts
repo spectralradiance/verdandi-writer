@@ -58,6 +58,18 @@ export function samePath(left: string, right: string): boolean {
   return normalize(left) === normalize(right)
 }
 
+/** The document a file belongs to: its folder for a document folder's main file, else the file itself. */
+export function documentPath(path: string): string {
+  const folder = dirname(path)
+  const name = path.slice(folder.length).replace(/^[\\/]+|[\\/]+$/g, '')
+  return /\.md$/i.test(name) && samePath(joinPath(dirname(folder), name.replace(/\.md$/i, '')), folder) ? folder : path.replace(/[\\/]+$/, '')
+}
+
+/** Where `path` is once `from`, which is it or a folder around it, has become `to`; unchanged when it is neither. */
+export function movedPath(path: string, from: string, to: string): string {
+  return isWithin(path, from) ? to + path.slice(from.replace(/[\\/]+$/, '').length) : path
+}
+
 /** Whether `path` is `folder` itself or somewhere inside it. */
 export function isWithin(path: string, folder: string): boolean {
   if (samePath(path, folder)) return true

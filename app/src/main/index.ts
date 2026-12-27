@@ -739,8 +739,10 @@ function registerIpc(): void {
     }
     const profileId = typeof value.profileId === 'string' ? value.profileId : null
     const name = typeof value.name === 'string' ? value.name.slice(0, 100) : null
-    return chats.save({ id: value.id, name, createdAt: value.createdAt, profileId, turns: value.turns, transcript: value.transcript })
+    const document = typeof value.document === 'string' ? value.document : null
+    return chats.save({ id: value.id, name, createdAt: value.createdAt, document, profileId, turns: value.turns, transcript: value.transcript })
   })
+  ipcMain.handle(IPC.chatsMoved, (_event, from: unknown, to: unknown) => chats.moved(text(from), text(to)))
   ipcMain.handle(IPC.chatsRemove, (_event, id: unknown) => chats.remove(text(id)))
   ipcMain.handle(IPC.ollamaStatus, () => ollama.status())
   ipcMain.handle(IPC.ollamaSearchHf, (_event, query: unknown) => huggingFace.search(text(query)))

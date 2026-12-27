@@ -34,6 +34,8 @@ export interface ChatSummary {
   name?: string | null
   createdAt: string
   updatedAt: string
+  /** The document it is about, by path; none in chats from before they had one, or started with nothing open. */
+  document?: string | null
   /** User messages in it. */
   messages: number
   /** The model that answered last, e.g. "Ollama · qwen3:14b". */
@@ -105,13 +107,14 @@ export function nameFromReply(reply: string): string | null {
 }
 
 /** The summary of a chat, from its turns. */
-export function summarize(chat: Pick<SavedChat, 'id' | 'name' | 'createdAt' | 'updatedAt' | 'turns'>): ChatSummary {
+export function summarize(chat: Pick<SavedChat, 'id' | 'name' | 'createdAt' | 'updatedAt' | 'document' | 'turns'>): ChatSummary {
   return {
     id: chat.id,
     title: chatTitle(chat.turns, chat.name),
     name: chat.name ?? null,
     createdAt: chat.createdAt,
     updatedAt: chat.updatedAt,
+    document: chat.document ?? null,
     messages: chat.turns.filter((turn) => turn.role === 'user').length,
     model: chat.turns.findLast((turn) => turn.role === 'assistant' && turn.provenance)?.provenance ?? null,
   }
