@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 
 import { TITLE_BAR_HEIGHT } from '../../shared/ipc'
 import { PaneIcon } from './icons'
+import { DropdownMenu, type MenuItem } from './menu'
 
 /**
  * Where an open document puts things in the window's chrome: its folder in the
@@ -32,7 +33,9 @@ interface TitleBarProps {
   folderSlot: (element: HTMLElement | null) => void
   actionsSlot: (element: HTMLElement | null) => void
   /** The sidebar and the right panel; left out in focus mode. */
-  panes: { left: boolean; right: boolean; onLeft: () => void; onRight: () => void } | null
+  panes: { left: boolean; right: boolean; onLeft: () => void; onRight: (() => void) | null } | null
+  /** The web build's menu, in place of the desktop's (which the system draws). */
+  appMenu?: MenuItem[]
   /** Reading mode puts the bar away: an empty strip the color of the page, until Alt or Escape brings it back. */
   tucked?: boolean
 }
@@ -51,7 +54,7 @@ const mnemonic = (name: string) => /&([^&])/.exec(name)?.[1]?.toLowerCase() ?? n
  * column.) The empty parts drag the window; the system draws its window buttons over
  * the right end, and the bar keeps clear of them.
  */
-export function TitleBar({ folderSlot, actionsSlot, panes, tucked = false }: TitleBarProps) {
+export function TitleBar({ folderSlot, actionsSlot, panes, appMenu, tucked = false }: TitleBarProps) {
   const bar = useRef<HTMLElement>(null)
   const [menus, setMenus] = useState<string[]>([])
   /** The menu open now: its index, `all` for the narrow window's whole menu. */
@@ -121,7 +124,14 @@ export function TitleBar({ folderSlot, actionsSlot, panes, tucked = false }: Tit
 
   return (
     <header ref={bar} className={`titlebar${macOS ? ' titlebar-mac' : ''}${tucked ? ' titlebar-tucked' : ''}`} style={{ height: TITLE_BAR_HEIGHT }}>
-      {!macOS && (
+      {appMenu && (
+        <DropdownMenu items={appMenu} trigger={(
+          <button type="button" className="titlebar-button titlebar-hamburger" aria-label="Menu" title="Menu">
+            <Menu size={16} strokeWidth={1.8} aria-hidden="true" />
+          </button>
+        )} />
+      )}
+      {!macOS && !appMenu && (
         <button type="button" className="titlebar-button titlebar-hamburger" aria-label="Menu" title={`Menu: ${menus.map(menuLabel).join(', ')}`}
           aria-haspopup="menu" aria-expanded={openMenu === 'all'}
           onClick={(event) => showMenu(event.currentTarget, 'all')}>
@@ -149,7 +159,7 @@ export function TitleBar({ folderSlot, actionsSlot, panes, tucked = false }: Tit
       )}
       <div className="titlebar-folder" ref={folderSlot} />
       <div className="titlebar-actions" ref={actionsSlot} />
-      {panes && (
+      {panes?.onRight && (
         <button type="button" className="titlebar-button" onClick={panes.onRight} aria-pressed={panes.right}
           title={`${panes.right ? 'Hide' : 'Show'} Words and AI panel`} aria-label="Side panel">
           <PaneIcon side="right" open={panes.right} />

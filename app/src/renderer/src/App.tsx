@@ -36,6 +36,7 @@ import { jotInto } from '../../shared/jot'
 import { OutlinePanel } from './OutlinePanel'
 import { useOutline } from './useOutline'
 import { type SidebarTab, WorkspaceTree } from './WorkspaceTree'
+import { isWeb, usePhoneLayout } from './phone'
 import { ChartColumn, Glasses, PenLine, X } from 'lucide-react'
 
 const LEFT_WIDTH = { initial: 260, min: 180, max: 560 }
@@ -108,6 +109,10 @@ export function App() {
   const [preferences, setPreferences] = useState<Preferences>(DEFAULT_PREFERENCES)
   const savePreferencesTimer = useRef<number | undefined>(undefined)
   const [leftOpen, setLeftOpen] = useState(() => readPref('leftOpen') !== 'false')
+  /** Phone-sized: the sidebar is a drawer over the document, open until a document is chosen. */
+  const phone = usePhoneLayout()
+  const web = isWeb()
+  const [phoneFiles, setPhoneFiles] = useState(() => !parseTarget(readPref('openTarget')))
   const [leftWidth, setLeftWidth] = useState(() => storedWidth('leftWidth', LEFT_WIDTH))
   const [rightWidth, setRightWidth] = useState(() => storedWidth('rightWidth', RIGHT_WIDTH))
   const lastDrawer = useRef<Drawer>(drawer ?? 'words')
@@ -689,10 +694,15 @@ export function App() {
   const shownDrawer = bare ? null : drawer
   /** The sidebar and right panel toggles, in the title bar; none in focus or reading mode. */
   const paneToggles = bare ? null : {
-    left: leftOpen,
+    left: phone ? phoneFiles : leftOpen,
     right: shownDrawer !== null,
-    onLeft: toggleLeft,
-    onRight: () => showDrawer(shownDrawer ? null : lastDrawer.current),
+    onLeft: phone ? () => setPhoneFiles((shown) => !shown) : toggleLeft,
+    // The Words and AI panel needs the desktop's dictionary and AI server.
+    onRight: web ? null : () => showDrawer(shownDrawer ? null : lastDrawer.current),
+  }
+  /** Opening something from the drawer puts the drawer away, on a phone. */
+  const closeDrawer = () => {
+    if (phone) setPhoneFiles(false)
   }
   const documentTitle = target ? folderName(target.path).replace(/\.[^.]+$/, '') : ''
   // What Settings → Export exports: the open document. Notes are left out of the output.
@@ -761,21 +771,29 @@ export function App() {
   return (
     <ChromeSlotsProvider value={chromeSlots}>
     <div
-      className={`shell${bare ? ' shell-focus' : ''}${readingMode ? ' shell-reading' : ''}`}
-      style={bare ? undefined : {
+      className={`shell${bare ? ' shell-focus' : ''}${readingMode ? ' shell-reading' : ''}${phone ? ' shell-phone' : ''}${phone && phoneFiles ? ' shell-phone-files' : ''}`}
+      style={bare || phone ? undefined : {
         '--left-pane': `${leftOpen ? leftWidth : RAIL_WIDTH}px`,
-        '--right-pane': `${shownDrawer ? rightWidth : RAIL_WIDTH}px`,
+        '--right-pane': `${web ? 0 : shownDrawer ? rightWidth : RAIL_WIDTH}px`,
         gridTemplateColumns: 'var(--left-pane) minmax(0, 1fr) var(--right-pane)',
       } as CSSProperties}
     >
-      <TitleBar folderSlot={slotRefs.folder} actionsSlot={slotRefs.actions} panes={paneToggles} tucked={tucked} />
+      <TitleBar folderSlot={slotRefs.folder} actionsSlot={slotRefs.actions} panes={paneToggles}
+        tucked={tucked && !web}
+        appMenu={web ? [
+          { label: 'Sync now', onClick: () => void window.verdandi.sync.now() },
+          { label: 'Sync settings…', onClick: () => setSettingsPage('sync') },
+          'separator',
+          { label: 'Settings…', onClick: () => setSettingsPage('appearance') },
+        ] : undefined} />
+      {phone && phoneFiles && !bare && <div className="phone-backdrop" onClick={() => setPhoneFiles(false)} aria-hidden="true" />}
       {!bare && (
         <WorkspaceTree
           roots={workspace.roots}
           onAddRoot={addRoot}
           onRemoveRoot={removeRoot}
           target={target}
-          open={(next) => void open(next)}
+          open={(next: OpenTarget) => { closeDrawer(); void open(next) }}
           renameFolder={renameFolder}
           renameFile={renameFile}
           moveItem={moveItem}
@@ -785,14 +803,14 @@ export function App() {
           reveal={reveal}
           tab={sidebarTab}
           onTab={setSidebarTab}
-          collapsed={!leftOpen}
-          onToggle={toggleLeft}
+          collapsed={phone ? !phoneFiles : !leftOpen}
+          onToggle={phone ? () => setPhoneFiles((shown) => !shown) : toggleLeft}
           resizer={(
             <ResizeHandle edge="right" width={leftWidth} min={LEFT_WIDTH.min} max={LEFT_WIDTH.max} cssVariable="--left-pane"
               onResize={resizeLeft} onReset={() => resizeLeft(LEFT_WIDTH.initial)} />
           )}
           outline={(
-            <OutlinePanel outline={outline} onReveal={(path, line) => void openAt({ path, line })}
+            <OutlinePanel outline={outline} onReveal={(path, line) => { closeDrawer(); void openAt({ path, line }) }}
               onUnit={changeUnit} />
           )}
           search={(
@@ -800,7 +818,7 @@ export function App() {
               roots={workspace.roots}
               autoFocus={searchFocus > 0}
               key={searchFocus}
-              onOpen={(hit) => void openAt(hit)}
+              onOpen={(hit: Parameters<typeof openAt>[0]) => { closeDrawer(); void openAt(hit) }}
               relatedSource={() => {
                 const handle = active ? panes.current.get(active.path) : undefined
                 if (!active || !handle) return null
@@ -825,7 +843,7 @@ export function App() {
                 <IconButton icon={readingMode ? PenLine : Glasses} label={readingMode ? 'Edit' : 'Read'} aria-pressed={readingMode}
                   title={readingMode ? 'Back to editing (Ctrl+E)' : 'Reading mode: the text as it reads, without markup or editing (Ctrl+E)'}
                   onClick={toggleReading} />
-                {!readingMode && (
+                {!readingMode && !web && (
                   <IconButton icon={ChartColumn} label="Statistics" title="Word counts, goal and daily progress; vocabulary and grammar per section over time" onClick={() => {
                     const pane = panes.current.get(target.path)
                     if (pane) setShowStats({ text: pane.getText(), layerNames: pane.layerNames() })
@@ -862,11 +880,19 @@ export function App() {
         {!target && (
           <div className="placeholder">
             <h1 className="wordmark">Verdandi Writer</h1>
-            <p>{workspace.roots.length > 0 ? 'Choose a document from the sidebar.' : 'Add a folder to begin.'}</p>
+            {web && workspace.roots.length === 0 ? (
+              <>
+                <p>Connect the repository that holds your writing to bring it here.</p>
+                <p><button type="button" onClick={() => setSettingsPage('sync')}>Connect…</button></p>
+              </>
+            ) : (
+              <p>{workspace.roots.length > 0 ? (phone ? 'Choose a document.' : 'Choose a document from the sidebar.') : 'Add a folder to begin.'}</p>
+            )}
+            {phone && workspace.roots.length > 0 && !phoneFiles && <p><button type="button" onClick={() => setPhoneFiles(true)}>Documents</button></p>}
           </div>
         )}
       </main>
-      {!bare && (
+      {!bare && !web && (
         <SidePanel
           open={shownDrawer}
           onSelect={selectDrawer}
@@ -932,6 +958,7 @@ export function App() {
         documentInfo={activeInfo}
         todayWords={todayWords}
         statusSlot={slotRefs.status}
+        onOpenSync={() => setSettingsPage('sync')}
       />
       {converted && (
         <div

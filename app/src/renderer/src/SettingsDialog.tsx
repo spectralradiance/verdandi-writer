@@ -9,13 +9,18 @@ import type { SidecarStatus } from '../../shared/ipc'
 import { AI_PAGES, type AiPage, AiSettingsPage } from './AiSettings'
 import { Modal } from './Modal'
 import { SpellingSettings } from './SpellingSettings'
+import { SyncSettings } from './SyncSettings'
+import { isWeb } from './phone'
 
-export type SettingsPage = 'appearance' | 'spelling' | 'export' | AiPage
+export type SettingsPage = 'appearance' | 'spelling' | 'export' | 'sync' | AiPage
 
 const GROUPS: { label: string; pages: readonly { id: SettingsPage; label: string }[] }[] = [
-  { label: 'General', pages: [{ id: 'appearance', label: 'Appearance' }, { id: 'spelling', label: 'Spelling' }, { id: 'export', label: 'Export' }] },
+  { label: 'General', pages: [{ id: 'appearance', label: 'Appearance' }, { id: 'spelling', label: 'Spelling' }, { id: 'export', label: 'Export' }, { id: 'sync', label: 'Sync' }] },
   { label: 'AI', pages: AI_PAGES },
 ]
+
+/** The web build has no AI server, system spell checker settings or export yet. */
+const WEB_GROUPS: typeof GROUPS = [{ label: 'General', pages: [{ id: 'appearance', label: 'Appearance' }, { id: 'sync', label: 'Sync' }] }]
 
 interface SettingsDialogProps {
   preferences: Preferences
@@ -31,7 +36,7 @@ interface SettingsDialogProps {
 }
 
 const THEMES: { id: ThemeChoice; label: string }[] = [
-  { id: 'system', label: 'Match Windows' },
+  { id: 'system', label: isWeb() ? 'Match device' : 'Match Windows' },
   { id: 'light', label: 'Light' },
   { id: 'dark', label: 'Dark' },
 ]
@@ -100,7 +105,7 @@ export function SettingsDialog({ preferences, onChange, onClose, exportTitle, on
       </header>
       <div className="settings-layout">
       <nav className="settings-nav" role="tablist" aria-orientation="vertical">
-        {GROUPS.map((group) => (
+        {(isWeb() ? WEB_GROUPS : GROUPS).map((group) => (
           <div key={group.label} className="settings-nav-group">
             <span className="settings-nav-heading">{group.label}</span>
             {group.pages.map(({ id, label }) => (
@@ -111,6 +116,7 @@ export function SettingsDialog({ preferences, onChange, onClose, exportTitle, on
       </nav>
       <div className="settings-body">
         {tab.startsWith('ai-') && <AiSettingsPage status={status} page={tab as AiPage} />}
+        {tab === 'sync' && <SyncSettings />}
         {tab === 'appearance' && (
           <div className="settings-section">
             <div className="settings-row">

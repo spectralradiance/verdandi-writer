@@ -42,6 +42,7 @@ import { buildWiktionary } from './wiktionaryBuilder'
 import { answerWordQuestion } from './wordAnswers'
 import { LEGACY_PROFILE_NAME, migrateLegacyProfile } from './profileMigration'
 import { StyleHistory } from './styleHistory'
+import { DesktopSync, tokenHelpFor } from './syncService'
 import { WorkspaceWatcher } from './watcher'
 import { buildAppMenu } from './appMenu'
 import { launchCandidates, planLaunch } from './launchPaths'
@@ -113,6 +114,22 @@ const watcher = new WorkspaceWatcher((paths) => {
   }
 })
 let searchIndex: SearchIndex | null = null
+const desktopSync = new DesktopSync({
+  userData: app.getPath('userData'),
+  cipher: {
+    available: () => safeStorage.isEncryptionAvailable(),
+    encrypt: (plain) => safeStorage.encryptString(plain),
+    decrypt: (encrypted) => safeStorage.decryptString(encrypted),
+  },
+  roots: () => settings.get().workspaceRoots,
+  addRoots: (folders) => {
+    settings.update({ workspaceRoots: folders.reduce((roots, folder) => addRoot(roots, folder, process.platform), settings.get().workspaceRoots) })
+    rootsChanged()
+    mainWindow?.webContents.send(IPC.workspaceChanged, workspaceState())
+  },
+  trash: (target) => shell.trashItem(target),
+  send: (state) => mainWindow?.webContents.send(IPC.syncChanged, state),
+})
 
 function index(): SearchIndex {
   searchIndex ??= new SearchIndex(join(app.getPath('userData'), 'search.db'))
@@ -448,6 +465,7 @@ function createWindow(): void {
   window.on('closed', () => {
     if (mainWindow === window) mainWindow = null
   })
+  window.on('focus', () => desktopSync.focused())
 
   const devServerUrl = process.env.ELECTRON_RENDERER_URL
   if (!app.isPackaged && devServerUrl) {
@@ -565,8 +583,22 @@ function registerIpc(): void {
         // the history is a convenience; a save never fails because of it
       }
       mainWindow?.webContents.send(IPC.statsChanged, writingStats.daily())
+      desktopSync.saved()
     }
     return result
+  })
+  ipcMain.handle(IPC.syncState, () => desktopSync.state())
+  ipcMain.handle(IPC.syncConnect, (_event, url: unknown, token: unknown, folder: unknown) =>
+    desktopSync.connect(text(url), text(token), typeof folder === 'string' && folder ? folder : null))
+  ipcMain.handle(IPC.syncDisconnect, () => desktopSync.disconnect())
+  ipcMain.handle(IPC.syncNow, () => desktopSync.now())
+  ipcMain.handle(IPC.syncDismiss, (_event, id: unknown) => desktopSync.dismiss(typeof id === 'string' ? id : null))
+  ipcMain.handle(IPC.syncTokenHelp, (_event, url: unknown) => tokenHelpFor(text(url)))
+  ipcMain.handle(IPC.syncChooseFolder, async (event) => {
+    const options: OpenDialogOptions = { title: 'Folder that holds your workspace folders', properties: ['openDirectory'] }
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? null : result.filePaths[0] ?? null
   })
   ipcMain.handle(IPC.statsDocument, (_event, folder: unknown) => writingStats.documentStats(guard.resolve(folder)))
   ipcMain.handle(IPC.statsSetGoal, (_event, folder: unknown, words: unknown) => {
@@ -936,6 +968,7 @@ app.on('will-quit', (event) => {
   if (quitting) return
   event.preventDefault()
   quitting = true
+  desktopSync.stop()
   watcher.close()
   dictionary?.close()
   searchIndex?.close()
@@ -962,6 +995,7 @@ void app.whenReady().then(() => {
   createWindow()
   watcher.setRoots(settings.get().workspaceRoots)
   void sidecar.start()
+  void desktopSync.start()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })

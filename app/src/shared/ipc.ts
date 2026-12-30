@@ -274,6 +274,7 @@ import type { StyleMetrics, StylePoint } from './analysis'
 import type { SavedView } from './views'
 import type { AiConfig, AiEvent, AiMessage, AiRunRequest, AiSettingsState, SecretName } from './ai'
 import type { Preferences } from './preferences'
+import type { SyncSnapshot } from './sync'
 import type { NotesEvent, NotesMode, NotesPassage, NotesResults, NotesState } from './notesAsk'
 import type { SessionRecord } from './sessions'
 
@@ -585,6 +586,22 @@ export interface VerdandiApi {
     related(text: string, exclude: string[]): Promise<SearchHit[]>
     onProgress(listener: (status: SearchStatus) => void): () => void
   }
+  /** Git sync of the workspace with a private repository (shared/sync.ts). */
+  sync: {
+    state(): Promise<SyncState>
+    /** Checks the address and token, saves them and runs the first sync; desktop syncs `folder`. */
+    connect(url: string, token: string, folder: string | null): Promise<SyncState>
+    disconnect(): Promise<SyncState>
+    /** Syncs now; resolves when done. */
+    now(): Promise<SyncState>
+    /** Forgets one conflict, or all of them with null. */
+    dismiss(id: string | null): Promise<SyncState>
+    /** Desktop: asks for the folder that holds the workspace folders. */
+    chooseFolder(): Promise<string | null>
+    /** Where to make a token for the repository at `url`, and what to give it. */
+    tokenHelp(url: string): Promise<{ url: string; steps: string } | null>
+    onChanged(listener: (state: SyncState) => void): () => void
+  }
   /** "Ask my notes": folders apart from the workspace, searched here and summarized only by a model on this computer. */
   notes: {
     state(): Promise<NotesState>
@@ -606,6 +623,11 @@ export interface VerdandiApi {
     onProgress(listener: (progress: { done: number; total: number } | null) => void): () => void
     onEvent(listener: (runId: string, event: NotesEvent) => void): () => void
   }
+}
+
+export interface SyncState extends SyncSnapshot {
+  /** Desktop: the folder sync would use if none is chosen, the one holding the workspace folders. */
+  defaultFolder: string | null
 }
 
 export const IPC = {
@@ -708,6 +730,14 @@ export const IPC = {
   searchQuery: 'search:query',
   searchRelated: 'search:related',
   searchProgress: 'search:progress',
+  syncState: 'sync:state',
+  syncConnect: 'sync:connect',
+  syncDisconnect: 'sync:disconnect',
+  syncNow: 'sync:now',
+  syncDismiss: 'sync:dismiss',
+  syncChooseFolder: 'sync:choose-folder',
+  syncTokenHelp: 'sync:token-help',
+  syncChanged: 'sync:changed',
   notesState: 'notes:state',
   notesAddFolder: 'notes:add-folder',
   notesRemoveFolder: 'notes:remove-folder',

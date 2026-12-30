@@ -7,7 +7,11 @@
 
 @import 'tailwindcss/theme.css' layer(theme);
 @import './styles.css' layer(components);
+@import './phone.css' layer(components);
 @import 'tailwindcss/utilities.css' layer(utilities);
+
+/* Scan the renderer wherever the build starts from: the web build's root is src/web. */
+@source './';
 
 /* Utilities read the app's own tokens, so they follow light/dark and any future theme. */
 @theme inline {

@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils } from 'ele
 
 import type { AiEvent, AiSettingsState } from '../shared/ai'
 import type { NotesEvent } from '../shared/notesAsk'
-import { type DailyWords, type DictionaryDownload, IPC, type OllamaPullProgress, type VerdandiApi, type SearchStatus, type MenuCommand, type SidecarStatus, type WorkspaceState } from '../shared/ipc'
+import { type DailyWords, type SyncState, type DictionaryDownload, IPC, type OllamaPullProgress, type VerdandiApi, type SearchStatus, type MenuCommand, type SidecarStatus, type WorkspaceState } from '../shared/ipc'
 
 const api: VerdandiApi = {
   preferences: {
@@ -210,6 +210,22 @@ const api: VerdandiApi = {
       ipcRenderer.on(IPC.searchProgress, handler)
       return () => {
         ipcRenderer.removeListener(IPC.searchProgress, handler)
+      }
+    },
+  },
+  sync: {
+    state: () => ipcRenderer.invoke(IPC.syncState),
+    connect: (url, token, folder) => ipcRenderer.invoke(IPC.syncConnect, url, token, folder),
+    disconnect: () => ipcRenderer.invoke(IPC.syncDisconnect),
+    now: () => ipcRenderer.invoke(IPC.syncNow),
+    dismiss: (id) => ipcRenderer.invoke(IPC.syncDismiss, id),
+    chooseFolder: () => ipcRenderer.invoke(IPC.syncChooseFolder),
+    tokenHelp: (url) => ipcRenderer.invoke(IPC.syncTokenHelp, url),
+    onChanged: (listener) => {
+      const handler = (_event: IpcRendererEvent, state: SyncState): void => listener(state)
+      ipcRenderer.on(IPC.syncChanged, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC.syncChanged, handler)
       }
     },
   },

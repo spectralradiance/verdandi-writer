@@ -1,6 +1,7 @@
 import { layerLabel } from '../../shared/layers'
 import { encodingLabel, lineEndingLabel } from '../../shared/text'
 import type { DocumentInfo } from './DocumentPane'
+import { syncLabel, useSyncState } from './SyncSettings'
 
 interface StatusBarProps {
   documentInfo: DocumentInfo | null
@@ -8,6 +9,8 @@ interface StatusBarProps {
   todayWords?: number | null
   /** Callback ref for the open document's save state, at the right end. */
   statusSlot: (element: HTMLElement | null) => void
+  /** Opens Settings › Sync. */
+  onOpenSync?: () => void
 }
 
 /** How long `words` take to read, at 238 words a minute: `4 min`, `2 h 5 min`. */
@@ -19,7 +22,8 @@ export function readingTime(words: number): string {
   return rest ? `${hours} h ${rest} min read` : `${hours} h read`
 }
 
-export function StatusBar({ documentInfo, todayWords, statusSlot }: StatusBarProps) {
+export function StatusBar({ documentInfo, todayWords, statusSlot, onOpenSync }: StatusBarProps) {
+  const sync = useSyncState()
   return (
     <footer className="statusbar">
       {todayWords !== undefined && todayWords !== null && todayWords !== 0 && (
@@ -44,6 +48,12 @@ export function StatusBar({ documentInfo, todayWords, statusSlot }: StatusBarPro
             {lineEndingLabel(documentInfo.format.eol)}{documentInfo.format.mixedEol ? ' (mixed)' : ''}
           </span>
         </span>
+      )}
+      {sync && sync.status.state !== 'off' && onOpenSync && (
+        <button type="button" className={`status-item status-sync status-sync-${sync.status.state}`} onClick={onOpenSync}
+          title={sync.status.state === 'error' ? sync.status.message : `Sync with ${sync.repo?.name ?? 'the repository'}`}>
+          {syncLabel(sync.status)}{sync.conflicts.length ? ` · ${sync.conflicts.length} to review` : ''}
+        </button>
       )}
       <span className="status-save" ref={statusSlot} />
     </footer>

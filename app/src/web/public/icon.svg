@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="verdandi-bg" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#4b8a70"/><stop offset="1" stop-color="#1f4537"/></linearGradient></defs><rect width="512" height="512" rx="112" fill="url(#verdandi-bg)"/>
+    <path d="M256 424C160 346 122 272 136 196C146 142 194 102 256 80C318 102 366 142 376 196C390 272 352 346 256 424Z" fill="#fbf4e4"/>
+    <g fill="none" stroke="#2c5f4c" stroke-width="20" stroke-linecap="round">
+      <path d="M256 236V400"/><path d="M256 312Q202 298 176 248"/><path d="M256 312Q310 298 336 248"/></g>
+    <circle cx="256" cy="204" r="34" fill="#2c5f4c"/></svg>
