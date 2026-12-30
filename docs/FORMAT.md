@@ -353,3 +353,7 @@ You can keep editing these files in Obsidian or any editor. When Verdandi finds 
 - **A section renamed in only one file**, the main file or a layer, is paired with its old name automatically when it is the only change of its kind, and the other files are renamed to match on the next save.
 - **A heading deleted from a layer file** joins what was under it to the section above, as the Markdown reads. History can put it back.
 - **Fields for a name that no longer has a heading** are kept and listed in that document's Fields… dialog, to attach or drop.
+
+## What syncs
+
+With Settings › Sync on (see the README), each workspace folder is a top-level folder in the repository, and these files in it sync: `.md`, `.markdown`, `.txt`, `.yaml`, `.yml` and `.svg`. That is every part of the format above: the main file, layer files, `.verdandi/views.yaml` and `.verdandi/sections.yaml`, and SVG images in `attachments/`. Other images (PNG, JPEG) don't sync yet. Files outside the workspace folders, hidden folders other than `.verdandi`, and the copies Verdandi keeps when converting (`.verdandi/converted`, `.verdandi/original`) stay where they are. Files must be UTF-8; a file in another encoding is left out of sync until it is saved as UTF-8.

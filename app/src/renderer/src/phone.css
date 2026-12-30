@@ -1,0 +1,199 @@
+/*
+ * Phone-sized windows (App adds .shell-phone below 720px; the desktop window never gets that
+ * narrow). The document takes the whole width; the sidebar slides over it as a drawer; the
+ * section grid already stacks its layers at this width (its container query in styles.css).
+ */
+
+.shell-phone {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100dvh;
+}
+
+/* The title bar clears the iPhone's status bar when the app runs from the Home Screen. */
+.shell-phone > .titlebar {
+  height: auto !important;
+  min-height: 44px;
+  padding: env(safe-area-inset-top) max(6px, env(safe-area-inset-right)) 0 max(6px, env(safe-area-inset-left));
+  -webkit-app-region: no-drag;
+}
+
+.shell-phone .titlebar-button {
+  width: 40px;
+  height: 40px;
+}
+
+.shell-phone .titlebar-actions .icon-button {
+  min-width: 36px;
+  min-height: 36px;
+}
+
+/* The sidebar: a drawer under the title bar, over the document. */
+.shell-phone > .left-rail {
+  display: none;
+}
+
+.shell-phone > .sidebar {
+  position: fixed;
+  top: calc(44px + env(safe-area-inset-top));
+  bottom: 0;
+  left: 0;
+  z-index: 16;
+  width: min(86vw, 360px);
+  padding-bottom: env(safe-area-inset-bottom);
+  box-shadow: 8px 0 32px rgb(0 0 0 / 0.3);
+}
+
+.shell-phone > .sidebar .pane-resize {
+  display: none;
+}
+
+.phone-backdrop {
+  position: fixed;
+  inset: calc(44px + env(safe-area-inset-top)) 0 0 0;
+  z-index: 15;
+  background: rgb(0 0 0 / 0.35);
+}
+
+/* Rows in the file tree, big enough for a finger. */
+.shell-phone .sidebar button {
+  min-height: 34px;
+}
+
+.shell-phone > .stage {
+  grid-column: 1;
+}
+
+/* The status bar: the words in the focus layer, sync and the save state; the file's encoding can wait for the desktop. */
+.shell-phone > .statusbar {
+  gap: 10px;
+  min-height: 28px;
+  padding-bottom: env(safe-area-inset-bottom);
+  font-size: 12px;
+}
+
+.shell-phone .status-document > :nth-child(n + 4) {
+  display: none;
+}
+
+.shell-phone .status-today {
+  display: none;
+}
+
+/* Dialogs fill the screen. */
+@media (max-width: 719px) {
+  .modal-backdrop {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+
+  .modal {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .settings-layout {
+    flex-direction: column;
+  }
+
+  .settings-nav {
+    flex-direction: row;
+    gap: 4px;
+    width: auto;
+    padding: 6px 8px;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .settings-nav-group {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .settings-nav-heading {
+    display: none;
+  }
+
+  .settings-nav button {
+    white-space: nowrap;
+  }
+
+  .settings-row {
+    flex-wrap: wrap;
+  }
+
+  .settings-label {
+    width: 100%;
+  }
+
+  .settings-label:empty {
+    display: none;
+  }
+
+  .sync-help {
+    margin-left: 0;
+  }
+
+  .sync-conflict-body {
+    grid-template-columns: 1fr;
+  }
+
+  /* Inputs at 16px, so iOS doesn't zoom the page when one is focused. */
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* Section names: smaller than on the desktop, and wrapped rather than cut short. */
+.shell-phone h1.section-name { font-size: 1.5em; }
+.shell-phone h2.section-name { font-size: 1.3em; }
+.shell-phone h3.section-name { font-size: 1.15em; }
+.shell-phone .section-doc-title { font-size: 1.8em; }
+
+.shell-phone .section-name,
+.shell-phone .section-name-jump {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* The folder in the middle of the title bar is "/" on the phone; the document's name is over its column. */
+.shell-phone .titlebar-folder {
+  visibility: hidden;
+}
+
+/* A section's other layers: a sheet over the document, which keeps its place underneath. */
+.shell-phone .section-columns {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+.shell-phone .section-columns:not(.side-open) > .section-side {
+  display: none;
+}
+
+.shell-phone .section-columns.side-open > .section-side {
+  position: fixed;
+  top: calc(44px + env(safe-area-inset-top));
+  right: 0;
+  bottom: calc(28px + env(safe-area-inset-bottom));
+  left: 0;
+  z-index: 12;
+  height: auto;
+  max-height: none;
+  overflow-y: auto;
+  background: var(--bg);
+  border-left: 0;
+}
+
+.shell-phone .section-columns > .pane-resize,
+.shell-phone .section-columns > .section-split {
+  display: none;
+}
+
+.shell-phone .section-side-close {
+  min-width: 40px;
+  min-height: 40px;
+}

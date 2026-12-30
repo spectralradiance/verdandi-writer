@@ -198,6 +198,38 @@ Every run is logged (task, model, token usage, input hash, output) to `%APPDATA%
 - **Find** (Ctrl+F) opens a box in the document's top right corner that finds through one layer in every section (the layer of the box that last had the focus, else the main one): every match is highlighted, Enter and Shift+Enter move between them, and the options match case, whole words or a regular expression. The arrow at its left shows **Replace** (Enter replaces one, Ctrl+Enter all). Escape closes it and puts the cursor back on the match.
 - **Vocabulary and grammar** (a tab in Stats) measures each section's text and the whole document: vocabulary variety (the share of different words in every run of 50, so it doesn't fall as a text grows), different words, word length, long words, lexical density, sentence length and rhythm, passive voice, -ly adverbs, filler words, questions, dialogue and reading ease, plus the most repeated words. Each day a save changes a section, its measures are recorded (in `style-history.json` in the app's data folder), and each measure shows a trend line and its change since the first day recorded. Passive voice and adverbs are estimates from word shapes.
 
+## Sync
+
+Verdandi can keep your workspace in a private Git repository, so the same documents are on your desktop and your phone. It talks to the host's web API (GitHub, GitLab, Codeberg or another Forgejo), so there is no Git to install and no `.git` folder in your files. A folder in Google Drive or OneDrive stays an ordinary folder.
+
+1. Make an empty private repository on your Git host.
+2. Make an access token that can read and write that one repository. On GitHub: **Settings → Developer settings → Fine-grained tokens**, **Only select repositories** with the repository, and **Contents: Read and write**. Settings › Sync links to the right page for your host.
+3. In Verdandi: **Settings › Sync**. Paste the repository's address and the token, choose the folder to sync (it starts as the folder holding your workspace folders), and **Connect and sync**. The first sync pushes your documents.
+
+Each workspace folder is a top-level folder in the repository. Only text files inside them sync: `.md`, `.markdown`, `.txt`, `.yaml`, `.yml` and `.svg` (so `attachments/*.svg` and `.verdandi/views.yaml` go along). Files beside the workspace folders, hidden folders other than `.verdandi`, and `.verdandi/converted` and `.verdandi/original` stay on the device. Images in other formats, and text files that aren't UTF-8, don't sync yet.
+
+The desktop syncs at launch, 20 seconds after a save, when its window comes to the front (if the last sync was over a minute ago), and every 5 minutes, so edits made in Drive or by other tools reach the repository too. Open documents reload when a sync changes their files. The status bar shows the state; click it to open Settings › Sync, which has **Sync now**.
+
+When both devices changed a file, the changes merge line by line. When both changed the same lines, this device's lines stay in the file and the other device's are listed under **Edited on both devices** in Settings › Sync, where you can copy them back in. Nothing is lost: the repository also keeps every version.
+
+The token is stored encrypted on the desktop (Windows DPAPI through Electron's safeStorage), and in the app's own storage on the phone. Disconnecting forgets it.
+
+## Phone
+
+The phone app is the same editor, built for the browser: documents, layers, views, History and sync. It keeps its own copy of the documents on the phone, so it works offline and syncs when it can: at launch, a few seconds after an edit, when you come back to it, when you leave it, and when the network returns. The dictionary, AI, search across folders, statistics and export are desktop-only for now.
+
+```powershell
+cd app
+npm run dev:web        # http://localhost:5199, with the phone layout below 720 px wide
+npm run build:web      # the installable web app, in app/dist-web
+npm run preview:web    # serves dist-web on http://localhost:5198, with its service worker
+```
+
+- **iPhone:** put `app/dist-web` on any static HTTPS host (it holds no documents and no token). Open it in Safari, then **Share → Add to Home Screen**. Home Screen apps keep their storage, and the app opens offline.
+- **Android:** the same build in a [Capacitor](https://capacitorjs.com) wrapper (app id `app.skuldr.verdandi`). It needs [Android Studio](https://developer.android.com/studio), which brings the Android SDK and Java. Then `npm run android:apk` builds `app/android/app/build/outputs/apk/debug/app-debug.apk` to install on the phone, or `npm run android:open` opens the project in Android Studio. The installable web app also works on Android.
+
+On first launch, connect the same repository in **☰ → Sync settings…** with a token (the desktop's, or a second one for the phone so each can be revoked alone). The first sync brings the documents down.
+
 ## Editing safety
 
 Files are edited in place, so saving is careful:
@@ -214,7 +246,7 @@ The app keeps its settings, keys, history and dictionary in `%APPDATA%\Verdandi 
 ## Checks
 
 ```powershell
-cd app; npm run lint; npm run typecheck; npm test; npm run build
+cd app; npm run lint; npm run typecheck; npm test; npm run build; npm run build:web
 cd sidecar; .\.venv\Scripts\python.exe -m pytest -q
 ```
 

@@ -5192,6 +5192,115 @@ div.session-wide {
   align-items: center;
 }
 
+/* Settings › Sync */
+.sync-settings input:not([type='checkbox']) {
+  flex: 1;
+  min-width: 0;
+}
+
+.sync-folder {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.sync-folder > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sync-folder button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.sync-help {
+  margin-left: 238px;
+}
+
+.sync-error {
+  color: var(--danger, #b3261e);
+  font-size: 12px;
+}
+
+.sync-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 16px 0 6px;
+  font-size: 13px;
+}
+
+.sync-dismiss-all {
+  font-size: 12px;
+  font-weight: normal;
+}
+
+.sync-conflicts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sync-conflict {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+
+.sync-conflict-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 12px;
+}
+
+.sync-conflict-head .lexical-hint {
+  margin: 0;
+}
+
+.sync-conflict-actions {
+  display: flex;
+  margin-left: auto;
+}
+
+.sync-conflict-body {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.sync-conflict-body pre {
+  max-height: 160px;
+  margin: 2px 0 0;
+  overflow: auto;
+  font-family: var(--font-source);
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+
+.status-sync {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.status-sync-error {
+  color: var(--danger, #b3261e);
+}
+
 /* Reading mode: the text alone. The title bar is put away, an empty strip the color of the
    page that still drags the window (Alt or Escape brings its menus and buttons back); the
    status bar and the document's name over its column are gone. */

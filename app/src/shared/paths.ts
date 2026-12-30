@@ -28,8 +28,16 @@ export function resolvePath(directory: string, relative: string): string {
   return resolved.join(separator) || separator
 }
 
+let fileUrlResolver: ((path: string) => string) | null = null
+
+/** The web build serves images from its own file store instead of the desktop's file scheme. */
+export function setLocalFileUrlResolver(resolver: ((path: string) => string) | null): void {
+  fileUrlResolver = resolver
+}
+
 /** URL for an image inside the workspace; the main process checks it is under a workspace root. */
 export function localFileUrl(path: string): string {
+  if (fileUrlResolver) return fileUrlResolver(path)
   return `${LOCAL_FILE_SCHEME}://file/${encodeURIComponent(path)}`
 }
 
