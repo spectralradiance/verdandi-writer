@@ -419,6 +419,7 @@ function createWindow(): void {
     minWidth: 720,
     minHeight: 480,
     title: 'Verdandi Writer',
+    icon: join(app.getAppPath(), 'resources', 'icon.png'),
     show: false,
     backgroundColor: dark ? '#1b1d1c' : '#f7f6f2',
     // The page draws the title bar, menu button included; the system draws only its window
