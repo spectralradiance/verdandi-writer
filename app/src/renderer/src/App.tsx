@@ -7,11 +7,13 @@ import { layerNamesOf } from '../../shared/layers'
 import { outlineMarkdown } from '../../shared/outline'
 import { dayOf, sameUnit, type UnitChange, unitFieldChange } from '../../shared/units'
 import { DEFAULT_PREFERENCES, type Preferences } from '../../shared/preferences'
-import { isWithin, samePath } from '../../shared/paths'
+import { dirname, isWithin, movedPath, samePath } from '../../shared/paths'
 import { DocumentPane, type DocumentInfo, type DocumentPaneHandle } from './DocumentPane'
 import { ExportDialog } from './ExportDialog'
 import { type AiWorkspace, AiPanel } from './AiPanel'
+import { announceChange } from './changes'
 import { chatStore } from './chatStore'
+import { movePrefs } from './movedPrefs'
 import type { WordInContext } from './editor/MarkdownEditor'
 import { LexiconPanel, type LexiconRequest } from './LexiconPanel'
 import { type Drawer, SIDE_TABS, SidePanel } from './SidePanel'
@@ -195,6 +197,8 @@ export function App() {
   })
 
   const [undo, setUndo] = useState<{ undoId: string; title: string; path: string } | null>(null)
+  /** What was just dragged to another folder, and the folder it was in. */
+  const [movedItem, setMovedItem] = useState<{ path: string; from: string } | null>(null)
   /** A one-file document just made into a document folder, which can still be undone. */
   const [converted, setConverted] = useState<{ folder: string; original: string } | null>(null)
   /** One-file documents whose conversion was undone: they stay files for this session. */
@@ -206,6 +210,12 @@ export function App() {
     return () => window.clearTimeout(timer)
   }, [undo])
 
+  useEffect(() => {
+    if (!movedItem) return
+    const timer = window.setTimeout(() => setMovedItem(null), 10000)
+    return () => window.clearTimeout(timer)
+  }, [movedItem])
+
   /** Moves a file to the Recycle Bin (closing it first if it is open) and offers Undo. */
   const deleteFile = useCallback(async (file: string) => {
     const isOpen = target !== null && samePath(target.path, file)
@@ -216,6 +226,7 @@ export function App() {
     try {
       const { undoId } = await window.verdandi.files.trash(file)
       if (isOpen) changeTarget(null)
+      setMovedItem(null)
       setUndo({ undoId, title: folderName(file).replace(/\.md$/i, ''), path: file })
     } catch (error) {
       window.alert(errorMessage(error))
@@ -267,6 +278,7 @@ export function App() {
       // Open files inside the folder keep working at their new location.
       const remap = (path: string) => (isWithin(path, folder) ? renamed + path.slice(folder.replace(/[\\/]+$/, '').length) : path)
       chatStore.moved(folder, renamed)
+      movePrefs(folder, renamed)
       if (target) changeTarget({ path: remap(target.path) })
       setWorkspace(await window.verdandi.workspace.get())
       setReloadToken((token) => token + 1)
@@ -284,7 +296,28 @@ export function App() {
     try {
       const renamed = await window.verdandi.files.rename(file, name)
       chatStore.moved(file, renamed)
+      movePrefs(file, renamed)
       if (isOpen) changeTarget({ path: renamed })
+    } catch (error) {
+      window.alert(errorMessage(error))
+    }
+  }, [target, flushAll, changeTarget])
+
+  /** Moves a document or folder into another folder, keeping the open document open, and offers Undo. */
+  const moveItem = useCallback(async (path: string, folder: string, undoing = false) => {
+    if (samePath(dirname(path), folder)) return
+    if (target && isWithin(target.path, path) && !(await flushAll())) {
+      window.alert('The document has unsaved changes that could not be saved. Resolve that before moving it.')
+      return
+    }
+    try {
+      const moved = await window.verdandi.files.move(path, folder)
+      chatStore.moved(path, moved)
+      movePrefs(path, moved)
+      if (target && isWithin(target.path, path)) changeTarget({ path: movedPath(target.path, path, moved) })
+      announceChange([path, moved])
+      setUndo(null)
+      setMovedItem(undoing ? null : { path: moved, from: dirname(path) })
     } catch (error) {
       window.alert(errorMessage(error))
     }
@@ -745,6 +778,7 @@ export function App() {
           open={(next) => void open(next)}
           renameFolder={renameFolder}
           renameFile={renameFile}
+          moveItem={moveItem}
           changeUnit={changeUnit}
           deleteFile={deleteFile}
           deleteFolder={deleteFolder}
@@ -917,6 +951,16 @@ export function App() {
           <span>Deleted “{undo.title}”.</span>
           <button type="button" onClick={undoDelete}>Undo</button>
           <button type="button" className="icon-button" onClick={() => setUndo(null)} aria-label="Dismiss"><X size={14} aria-hidden="true" /></button>
+        </div>
+      )}
+      {movedItem && (
+        <div
+          className="fixed bottom-10 left-4 z-20 flex items-center gap-2.5 rounded-md border border-border bg-raised py-1.5 pr-2 pl-3.5 text-[13px] shadow-[0_8px_24px_rgb(0_0_0/0.22)]"
+          role="status"
+        >
+          <span>Moved “{folderName(movedItem.path).replace(/\.md$/i, '')}” to “{folderName(dirname(movedItem.path))}”.</span>
+          <button type="button" onClick={() => void moveItem(movedItem.path, movedItem.from, true)}>Undo</button>
+          <button type="button" className="icon-button" onClick={() => setMovedItem(null)} aria-label="Dismiss"><X size={14} aria-hidden="true" /></button>
         </div>
       )}
       {settingsPage && (

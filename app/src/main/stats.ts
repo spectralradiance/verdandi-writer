@@ -6,6 +6,7 @@ import type { DailyWords, DocumentStats } from '../shared/ipc'
 import { splitSections, splitWordCounts } from '../shared/document'
 import { layerNamesOf } from '../shared/layers'
 import type { LayerNames } from '../shared/notes'
+import { isWithin, movedPath } from '../shared/paths'
 import { readDocument } from './layerDocument'
 
 interface StatsFile {
@@ -63,6 +64,14 @@ export class WritingStats {
   setGoal(file: string, words: number | null): void {
     if (words && words > 0) this.data.goals[key(file)] = Math.round(words)
     else delete this.data.goals[key(file)]
+    this.save()
+  }
+
+  /** Keeps its goal with a document when it, or a folder around it, is moved or renamed. */
+  moved(from: string, to: string): void {
+    const entries = Object.entries(this.data.goals)
+    if (!entries.some(([file]) => isWithin(file, from))) return
+    this.data.goals = Object.fromEntries(entries.map(([file, value]) => [isWithin(file, from) ? key(movedPath(file, from, to)) : file, value]))
     this.save()
   }
 

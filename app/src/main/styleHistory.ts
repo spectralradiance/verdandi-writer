@@ -5,6 +5,7 @@ import { analyzeStyle, type StylePoint, trackedValues } from '../shared/analysis
 import { splitSections } from '../shared/document'
 import type { SectionStyle, StyleReport } from '../shared/ipc'
 import type { LayerNames } from '../shared/notes'
+import { isWithin, movedPath } from '../shared/paths'
 import { parseMarker } from '../shared/text'
 import { localDay } from './stats'
 
@@ -98,6 +99,14 @@ export class StyleHistory {
     })
     const whole = sections.pop()!
     return { sections, document: whole }
+  }
+
+  /** Keeps its measures with a document when it, or a folder around it, is moved or renamed. */
+  moved(from: string, to: string): void {
+    const entries = Object.entries(this.data.documents)
+    if (!entries.some(([file]) => isWithin(file, from))) return
+    this.data.documents = Object.fromEntries(entries.map(([file, value]) => [isWithin(file, from) ? key(movedPath(file, from, to)) : file, value]))
+    this.save()
   }
 
   private load(): HistoryFile {

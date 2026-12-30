@@ -8,6 +8,7 @@ import { isKokoroVoice, KOKORO_ASSETS, kokoroEngine, type KokoroStatus, type Kok
 import KokoroWorker from '@norn-apps/speech-kokoro/worker?worker'
 
 import { pronounceable } from '../../shared/pronounce'
+import { wordPlaces } from '../../shared/spokenWords'
 import type { Piece } from './readingSources'
 
 /** A voice of either kind. */
@@ -52,7 +53,16 @@ const engine: SpeechEngine<Voice> = {
   speak(piece, events) {
     const utterance = sayable(piece)
     const pause = speaker.segment()?.pause
-    const on = pause ? { ...events, end: () => { pausing = setTimeout(events.end, pause / piece.rate) } } : events
+    // Words are reported by their place in what the voice was given: found again in the piece's own text.
+    const place = wordPlaces(piece.text, utterance.text)
+    const on = {
+      ...events,
+      word: (start: number, end: number) => {
+        const found = place(start, end)
+        if (found) events.word?.(...found)
+      },
+      ...(pause ? { end: () => { pausing = setTimeout(events.end, pause / piece.rate) } } : {}),
+    }
     if (isKokoro(utterance.voice)) kokoro.speak(utterance as Utterance<KokoroVoice>, on)
     else webSpeechEngine()?.speak(utterance as Utterance<SpeechSynthesisVoice>, on)
   },

@@ -19,7 +19,7 @@ interface ReadAloudProps {
 
 /**
  * Reads text aloud, sentence by sentence, from where the source starts to the end of the
- * text it holds: the sentence being said is highlighted and kept in view. Floating controls
+ * text it holds: the sentence being said is highlighted and kept in view, and in it the word. Floating controls
  * go back or on a sentence, pause, and set the speed and voice, kept on this computer.
  */
 export function ReadAloud({ source, onClose }: ReadAloudProps) {
@@ -54,6 +54,8 @@ export function ReadAloud({ source, onClose }: ReadAloudProps) {
         source.show(piece)
         setFinished(false)
       },
+      // Only some voices say which word they are at; with the others the sentence is all that is marked.
+      onWord: (piece, start, end) => source.showWord(piece, start, end),
       onEnd: () => {
         source.show(null)
         setFinished(true)

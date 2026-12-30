@@ -22,6 +22,7 @@ describe('editorSource', () => {
         }
       },
       markSpeechIn: (place: unknown, range: unknown) => void calls.marks.push([place, range]),
+      markSpokenWordIn: (place: unknown, word: unknown) => void calls.marks.push([place, word]),
     } as unknown as MarkdownEditorHandle
     return { ref: { current: handle }, calls }
   }
@@ -33,6 +34,8 @@ describe('editorSource', () => {
     expect(texts(pieces.slice(index))).toEqual(['And another one follows it.', 'The second section is read after the first one is done.'])
     source.show(pieces[index])
     expect(calls.marks.at(-1)).toEqual([{ id: 1, kind: 'notes' }, { from: 50, to: 77 }])
+    source.showWord(pieces[index], 4, 11)
+    expect(calls.marks.at(-1)).toEqual([{ id: 1, kind: 'notes' }, { from: 4, to: 11 }])
     source.show(null)
     expect(calls.marks.at(-1)).toEqual([null, null])
   })

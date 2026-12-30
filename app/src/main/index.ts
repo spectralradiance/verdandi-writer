@@ -47,7 +47,7 @@ import { buildAppMenu } from './appMenu'
 import { launchCandidates, planLaunch } from './launchPaths'
 import { addRoot, removeRoot, samePath } from './workspaceRoots'
 import {
-  createFolder, readFolder, renameFile, renameFolder, restoreFile, trashFile, type TrashedFile, validateName,
+  createFolder, moveEntry, readFolder, renameFile, renameFolder, restoreFile, trashFile, type TrashedFile, validateName,
 } from './workspaceService'
 
 // Lets tests and experiments run against a throwaway profile instead of the real one.
@@ -156,6 +156,23 @@ const notesMode = (mode: unknown): NotesMode => (mode === 'exact' ? 'exact' : 'w
 function rootsChanged(): void {
   watcher.setRoots(settings.get().workspaceRoots)
   if (searchIndex?.status().ready) void syncIndex()
+}
+
+/** A document or folder has a new path: what is kept by path (versions, goals, measures, the search index) goes along. */
+async function relocated(from: string, to: string): Promise<void> {
+  if (from === to) return
+  await snapshots.moved(from, to).catch(() => {})
+  try {
+    writingStats.moved(from, to)
+    styleHistory.moved(from, to)
+  } catch {
+    // Conveniences: the move itself is done.
+  }
+  const { workspaceRoots } = settings.get()
+  if (workspaceRoots.some((root) => samePath(root, from, process.platform))) {
+    settings.update({ workspaceRoots: workspaceRoots.map((root) => (samePath(root, from, process.platform) ? to : root)) })
+    rootsChanged()
+  } else if (searchIndex?.status().ready) void syncIndex()
 }
 let mainWindow: BrowserWindow | null = null
 let quitting = false
@@ -570,11 +587,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.foldersRename, async (_event, folder: unknown, name: unknown) => {
     const source = guard.resolve(folder)
     const target = await renameFolder(source, text(name))
-    const roots = settings.get().workspaceRoots
-    if (roots.some((root) => samePath(root, source, process.platform))) {
-      settings.update({ workspaceRoots: roots.map((root) => (samePath(root, source, process.platform) ? target : root)) })
-      rootsChanged()
-    }
+    await relocated(source, target)
     return target
   })
   ipcMain.handle(IPC.foldersRead, async (_event, folder: unknown) => {
@@ -761,7 +774,16 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.filesRename, async (_event, file: unknown, name: unknown) => {
     const target = guard.resolve(file)
-    return (await isFolderDocument(target)) ? renameLayerDocument(target, text(name).trim()) : renameFile(target, text(name))
+    const renamed = await ((await isFolderDocument(target)) ? renameLayerDocument(target, text(name).trim()) : renameFile(target, text(name)))
+    await relocated(target, renamed)
+    return renamed
+  })
+  ipcMain.handle(IPC.filesMove, async (_event, item: unknown, folder: unknown) => {
+    const source = guard.resolve(item)
+    if (settings.get().workspaceRoots.some((root) => samePath(root, source, process.platform))) throw new Error('A workspace folder can’t be moved from here.')
+    const moved = await moveEntry(source, guard.resolve(folder))
+    await relocated(source, moved)
+    return moved
   })
   ipcMain.handle(IPC.filesTrash, async (_event, file: unknown) => {
     const target = guard.resolve(file)

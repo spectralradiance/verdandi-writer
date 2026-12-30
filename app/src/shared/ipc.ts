@@ -438,6 +438,8 @@ export interface VerdandiApi {
     write(request: WriteRequest): Promise<WriteResult>
     /** Renames a file in its folder (keeping its extension when `name` has none) and returns the new path. */
     rename(path: string, name: string): Promise<string>
+    /** Moves a file, document or folder into another folder and returns its new path; nothing there is replaced. */
+    move(path: string, folder: string): Promise<string>
     /** Moves a file to the Recycle Bin; the result can be passed to `restore`. */
     trash(path: string): Promise<{ undoId: string }>
     restore(undoId: string): Promise<void>
@@ -624,6 +626,7 @@ export const IPC = {
   filesWrite: 'files:write',
   filesChanged: 'files:changed',
   filesRename: 'files:rename',
+  filesMove: 'files:move',
   filesTrash: 'files:trash',
   filesRestore: 'files:restore',
   filesReveal: 'files:reveal',

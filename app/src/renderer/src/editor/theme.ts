@@ -48,7 +48,10 @@ const base = EditorView.theme({
   '.cm-searchMatch': { backgroundColor: 'var(--search-match)' },
   // The find box's matches (find.ts): every one, and the one selected.
   '.cm-find-match': { backgroundColor: 'var(--search-match)', borderRadius: '2px' },
-  '.cm-speech': { backgroundColor: 'color-mix(in srgb, var(--accent) 22%, transparent)', borderRadius: '2px' },
+  '.cm-speech': { backgroundColor: 'color-mix(in srgb, var(--accent) 10%, transparent)', borderRadius: '2px', animation: 'speech-in 160ms ease-out' },
+  // A cell keeps its element, so it can fade both ways by itself.
+  '.cm-md-table th, .cm-md-table td': { transition: 'background-color 300ms ease-out' },
+  '.cm-md-table .cm-speech': { animation: 'none' },
   '.cm-find-current': { backgroundColor: 'var(--search-match-selected)', outline: '1px solid var(--accent)' },
   '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: 'var(--search-match-selected)' },
   '.cm-focus-dim': { opacity: '0.3', transition: 'opacity 120ms' },

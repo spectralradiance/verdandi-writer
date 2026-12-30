@@ -10,7 +10,7 @@ import { isSingleWord, matchCase, sentenceAround, wordAt } from '../../../shared
 import { commentMarks } from '../../../shared/comments'
 import { toggleWrap } from './commands'
 import { commentHighlights, commentRange, hideCommentMarks } from './comments'
-import { markSpeech, speechExtension } from './speechMark'
+import { markSpeech, markSpokenWord, speechExtension } from './speechMark'
 import { findExtension, type FindQuery, type FindResult, findStep, replaceEvery, replaceStep, setFindQuery } from './find'
 import { documentTitle } from './documentTitle'
 import { focusMode as focusModeExtension } from './focusMode'
@@ -78,6 +78,8 @@ export interface MarkdownEditorHandle {
   selectRange?(from: number, to: number): void
   /** Highlights the sentence being read aloud and keeps it in view, or clears it (null). */
   markSpeech(range: { from: number; to: number } | null): void
+  /** Highlights a word of that sentence, counted from its start. */
+  markSpokenWord(word: { from: number; to: number }): void
   /**
    * What to read aloud (a section grid only): one layer's text in each section in view, and
    * where to start. `from` continues in that layer from that place; without it, reading
@@ -98,6 +100,8 @@ export interface MarkdownEditorHandle {
   place?(): WorkingPlace | null
   /** Highlights a sentence in one layer of a section (a section grid only), or clears it (null). */
   markSpeechIn?(place: { id: number; kind: string } | null, range: { from: number; to: number } | null): void
+  /** Highlights a word of the sentence marked there, counted from the sentence's start (a section grid only). */
+  markSpokenWordIn?(place: { id: number; kind: string }, word: { from: number; to: number }): void
 }
 
 /** The layer and section being worked in: where the cursor last was, else the main layer of the section on screen. */
@@ -303,6 +307,9 @@ export function MarkdownEditor({
     },
     markSpeech: (range) => {
       if (view.current) markSpeech(view.current, range)
+    },
+    markSpokenWord: (word) => {
+      if (view.current) markSpokenWord(view.current, word)
     },
     cursorLine: () => {
       const editor = view.current

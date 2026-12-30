@@ -73,6 +73,7 @@ const api: VerdandiApi = {
     read: (path, options) => ipcRenderer.invoke(IPC.filesRead, path, options),
     write: (request) => ipcRenderer.invoke(IPC.filesWrite, request),
     rename: (path, name) => ipcRenderer.invoke(IPC.filesRename, path, name),
+    move: (path, folder) => ipcRenderer.invoke(IPC.filesMove, path, folder),
     trash: (path) => ipcRenderer.invoke(IPC.filesTrash, path),
     restore: (undoId) => ipcRenderer.invoke(IPC.filesRestore, undoId),
     reveal: (path) => ipcRenderer.invoke(IPC.filesReveal, path),

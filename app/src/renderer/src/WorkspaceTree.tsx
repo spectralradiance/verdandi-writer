@@ -1,11 +1,11 @@
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from 'react'
+import { createContext, type DragEvent, type ReactNode, useCallback, useContext, useEffect, useState } from 'react'
 
 import { WHOLE_ID } from '../../shared/layerFiles'
 import { folderName } from '../../shared/format'
 import type { FolderListing } from '../../shared/ipc'
-import { dirname, joinPath, samePath } from '../../shared/paths'
+import { dirname, isWithin, joinPath, samePath } from '../../shared/paths'
 import type { SectionFields, UnitChange } from '../../shared/units'
-import { onDiskChange, touchesFolder, touchesMainFile } from './changes'
+import { announceChange, onDiskChange, touchesFolder, touchesMainFile } from './changes'
 import { FilesIcon, OutlineIcon, SearchIcon } from './icons'
 import { ContextMenu } from './menu'
 import { errorMessage, type OpenTarget } from './target'
@@ -21,6 +21,8 @@ export interface TreeActions {
   renameFolder: (folder: string, name: string) => Promise<void>
   /** Renames a file on disk, keeping it open if it is. */
   renameFile: (file: string, name: string) => Promise<void>
+  /** Moves a document or folder into another folder, offering Undo afterwards. */
+  moveItem: (path: string, folder: string) => Promise<void>
   /** Moves a file to the Recycle Bin, offering Undo afterwards. */
   deleteFile: (file: string) => Promise<void>
   /** Moves a folder and its contents to the Recycle Bin, after asking. */
@@ -34,9 +36,62 @@ const REVEAL_LABEL = /Windows/i.test(navigator.userAgent)
   ? 'Show in File Explorer'
   : /Mac/i.test(navigator.userAgent) ? 'Reveal in Finder' : 'Open in file manager'
 
-const TreeContext = createContext<TreeActions | null>(null)
+/** Dragging a document or folder to another folder. */
+interface TreeDrag {
+  /** The folder it would go in now, if any. */
+  over: string | null
+  /** Makes a row draggable. */
+  source: (path: string) => { draggable: true; onDragStart: (event: DragEvent) => void; onDragEnd: () => void }
+  /** Makes an element, with the rows in it, a way into a folder. */
+  into: (folder: string) => { onDragOver: (event: DragEvent) => void; onDrop: (event: DragEvent) => void }
+}
 
-function useTree(): TreeActions {
+const DRAG_TYPE = 'application/x-verdandi-item'
+
+function useTreeDrag(moveItem: TreeActions['moveItem']): TreeDrag {
+  const [dragged, setDragged] = useState<string | null>(null)
+  const [over, setOver] = useState<string | null>(null)
+  const end = () => {
+    setDragged(null)
+    setOver(null)
+  }
+  const accepts = (folder: string) => dragged !== null && !isWithin(folder, dragged) && !samePath(dirname(dragged), folder)
+  return {
+    over,
+    source: (path) => ({
+      draggable: true,
+      onDragStart: (event) => {
+        event.dataTransfer.setData(DRAG_TYPE, path)
+        event.dataTransfer.effectAllowed = 'move'
+        setDragged(path)
+      },
+      onDragEnd: end,
+    }),
+    into: (folder) => ({
+      onDragOver: (event) => {
+        if (dragged === null) return
+        // The innermost folder answers, also when it would change nothing.
+        event.stopPropagation()
+        if (accepts(folder)) {
+          event.preventDefault()
+          event.dataTransfer.dropEffect = 'move'
+          setOver(folder)
+        } else setOver(null)
+      },
+      onDrop: (event) => {
+        if (dragged === null) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (accepts(folder)) void moveItem(dragged, folder)
+        end()
+      },
+    }),
+  }
+}
+
+const TreeContext = createContext<(TreeActions & { drag: TreeDrag }) | null>(null)
+
+function useTree(): TreeActions & { drag: TreeDrag } {
   const context = useContext(TreeContext)
   if (!context) throw new Error('WorkspaceTree context missing')
   return context
@@ -133,6 +188,7 @@ function FileRow({ folder, name, depth, article, onRemoveRoot }: {
             className={`tree-row tree-file${selected ? ' selected' : ''}`}
             style={indent(depth)}
             onClick={() => tree.open({ path })}
+            {...(onRemoveRoot ? {} : tree.drag.source(path))}
             onDoubleClick={() => setRenaming(true)}
             title={path}
           >
@@ -188,6 +244,14 @@ function FolderNode({ path, depth, initiallyOpen = false, onRemoveRoot }: {
     })
   }, [watching, path, load])
 
+  // Held over a closed folder, a dragged item opens it.
+  const dropping = tree.drag.over !== null && samePath(tree.drag.over, path)
+  useEffect(() => {
+    if (!dropping || open) return
+    const timer = window.setTimeout(() => setOpen(true), 700)
+    return () => window.clearTimeout(timer)
+  }, [dropping, open])
+
   const startEditing = (kind: Editing) => {
     setOpen(true)
     setEditing(kind)
@@ -213,7 +277,7 @@ function FolderNode({ path, depth, initiallyOpen = false, onRemoveRoot }: {
   }
 
   return (
-    <li>
+    <li className={dropping ? 'tree-drop' : undefined} {...tree.drag.into(path)}>
       {renaming ? (
         <ul className="tree">
           <NameInput
@@ -246,6 +310,7 @@ function FolderNode({ path, depth, initiallyOpen = false, onRemoveRoot }: {
           className="tree-row tree-dir"
           style={indent(depth)}
           onClick={() => setOpen(!open)}
+          {...(depth > 0 ? tree.drag.source(path) : {})}
           onDoubleClick={() => setRenaming(true)}
           aria-expanded={open}
           title={path}
@@ -287,38 +352,50 @@ function FolderNode({ path, depth, initiallyOpen = false, onRemoveRoot }: {
   )
 }
 
+/** How deep in the workspace the header's choice of folder goes. */
+const PLACE_DEPTH = 6
+
+/** A folder and the folders in it, each with its name from the workspace folder down; not documents, which can't hold others. */
+async function foldersIn(folder: string, label = folderName(folder), depth = 0): Promise<{ path: string; label: string }[]> {
+  const listing = await window.verdandi.folders.read(folder).catch(() => null)
+  if (!listing || listing.document) return []
+  const inner = depth >= PLACE_DEPTH ? [] : await Promise.all(listing.folders.map((name) => foldersIn(joinPath(folder, name), `${label} / ${name}`, depth + 1)))
+  return [{ path: folder, label }, ...inner.flat()]
+}
+
 /**
- * The header's New document: a name, and which folder it goes in. The folder of the open
- * document comes first, then the workspace's folders; one that is itself a document can't hold another.
+ * The header's New document and New folder: a name, and which folder of the workspace it goes
+ * in. A document starts in the open document's folder, a new folder in the workspace's own.
  */
-function NewDocument({ roots, target, onCreated, onClose }: {
+function NewItem({ kind, roots, target, onCreated, onClose }: {
+  kind: 'document' | 'folder'
   roots: string[]
   target: OpenTarget | null
-  onCreated: (folder: string) => void
+  onCreated: (path: string) => void
   onClose: () => void
 }) {
-  const [places, setPlaces] = useState<string[] | null>(null)
+  const [places, setPlaces] = useState<{ path: string; label: string }[] | null>(null)
   const [place, setPlace] = useState('')
   const [name, setName] = useState('')
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
-    const open = target && !roots.some((root) => samePath(root, target.path)) ? [dirname(target.path)] : []
-    const candidates = [...open, ...roots.filter((root) => !open.some((folder) => samePath(folder, root)))]
-    void Promise.all(candidates.map((folder) => window.verdandi.folders.read(folder).then((listing) => (listing.document ? null : folder), () => null))).then((found) => {
+    void Promise.all(roots.map((root) => foldersIn(root))).then((found) => {
       if (!active) return
-      const usable = found.filter((folder) => folder !== null)
+      const usable = found.flat()
+      const beside = kind === 'document' && target ? usable.find((folder) => samePath(folder.path, dirname(target.path))) : undefined
       setPlaces(usable)
-      setPlace((current) => (usable.includes(current) ? current : usable[0] ?? ''))
+      setPlace((current) => (usable.some((folder) => folder.path === current) ? current : (beside ?? usable[0])?.path ?? ''))
     })
     return () => { active = false }
-  }, [roots, target])
+  }, [kind, roots, target])
 
   const create = () => {
-    const wanted = name.trim().replace(/\.(md|markdown|txt)$/i, '')
+    const wanted = kind === 'document' ? name.trim().replace(/\.(md|markdown|txt)$/i, '') : name.trim()
     if (!wanted || !place) return
-    window.verdandi.documents.create(place, wanted).then(onCreated, (reason: unknown) => setError(errorMessage(reason)))
+    const made = kind === 'document' ? window.verdandi.documents.create(place, wanted) : window.verdandi.folders.create(place, wanted)
+    made.then(onCreated, (reason: unknown) => setError(errorMessage(reason)))
   }
 
   if (places === null) return null
@@ -332,12 +409,12 @@ function NewDocument({ roots, target, onCreated, onClose }: {
       onKeyDown={(event) => { if (event.key === 'Escape') onClose() }}
     >
       {places.length === 0 ? (
-        <p>Every folder here is itself a document. Add a folder to keep new ones in.</p>
+        <p>Every folder here is itself a document. Open one that can hold others with File → Open Folder…</p>
       ) : (
         <>
-          <input className="tree-input" autoFocus value={name} placeholder="Document name" aria-label="Document name" onChange={(event) => setName(event.target.value)} />
+          <input className="tree-input" autoFocus value={name} placeholder={kind === 'document' ? 'Document name' : 'Folder name'} aria-label={kind === 'document' ? 'Document name' : 'Folder name'} onChange={(event) => setName(event.target.value)} />
           <label>in <select value={place} onChange={(event) => setPlace(event.target.value)}>
-            {places.map((folder) => <option key={folder} value={folder} title={folder}>{folderName(folder)}</option>)}
+            {places.map((folder) => <option key={folder.path} value={folder.path} title={folder.path}>{folder.label}</option>)}
           </select></label>
         </>
       )}
@@ -377,7 +454,8 @@ const SIDEBAR_TABS: { id: SidebarTab; label: string; icon: () => ReactNode; titl
 export function WorkspaceTree({
   roots, onAddRoot, onRemoveRoot, tab, onTab, outline, search, collapsed, onToggle, resizer, ...actions
 }: WorkspaceTreeProps) {
-  const [creating, setCreating] = useState(false)
+  const [creating, setCreating] = useState<'document' | 'folder' | null>(null)
+  const drag = useTreeDrag(actions.moveItem)
   if (collapsed) {
     return (
       <nav className="side-rail left-rail" aria-label="Sidebar">
@@ -394,7 +472,7 @@ export function WorkspaceTree({
     )
   }
   return (
-    <TreeContext.Provider value={actions}>
+    <TreeContext.Provider value={{ ...actions, drag }}>
       <aside className="sidebar">
         <header className="sidebar-header">
           <nav className="sidebar-tabs" role="tablist">
@@ -405,20 +483,25 @@ export function WorkspaceTree({
           {tab === 'files' && (
             <span className="sidebar-header-actions">
               {roots.length > 0 && (
-                <button type="button" className="icon-button" onClick={() => setCreating(!creating)} title="New document…" aria-label="New document" aria-expanded={creating}><FilePlus size={14} aria-hidden="true" /></button>
+                <>
+                  <button type="button" className="icon-button" onClick={() => setCreating(creating === 'document' ? null : 'document')} title="New document…" aria-label="New document" aria-expanded={creating === 'document'}><FilePlus size={14} aria-hidden="true" /></button>
+                  <button type="button" className="icon-button" onClick={() => setCreating(creating === 'folder' ? null : 'folder')} title="New folder…" aria-label="New folder" aria-expanded={creating === 'folder'}><FolderPlus size={14} aria-hidden="true" /></button>
+                </>
               )}
-              <button type="button" className="icon-button" onClick={onAddRoot} title="Add folder…" aria-label="Add folder"><FolderPlus size={14} aria-hidden="true" /></button>
             </span>
           )}
         </header>
         {tab === 'files' && creating && roots.length > 0 && (
-          <NewDocument
+          <NewItem
+            key={creating}
+            kind={creating}
             roots={roots}
             target={actions.target}
-            onClose={() => setCreating(false)}
-            onCreated={(folder) => {
-              setCreating(false)
-              actions.open({ path: folder })
+            onClose={() => setCreating(null)}
+            onCreated={(path) => {
+              setCreating(null)
+              announceChange([path])
+              if (creating === 'document') actions.open({ path })
             }}
           />
         )}
@@ -428,7 +511,8 @@ export function WorkspaceTree({
             <button type="button" className="add-folder" onClick={onAddRoot}>Add folder…</button>
           </>
         ) : (
-          <ul className="tree tree-top">
+          // Below the list is the workspace folder itself, when there is one.
+          <ul className="tree tree-top" {...(roots.length === 1 ? drag.into(roots[0]) : {})}>
             {roots.map((root) => (
               <FolderNode
                 key={root}

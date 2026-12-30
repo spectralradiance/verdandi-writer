@@ -891,6 +891,7 @@ export function SectionGrid({
       if (row) withCell(row.id, layer, (handle) => handle.showComment?.(id))
     },
     markSpeech: (range) => activeHandle()?.markSpeech(range),
+    markSpokenWord: (word) => activeHandle()?.markSpokenWord(word),
     // Reading aloud: one layer of the sections in view (not collapsed ones), to the end. It
     // starts at the selection (or cursor) in the focused layer if that is on screen, so any
     // layer can be read, else at the section at the top of the screen in the main layer.
@@ -934,6 +935,7 @@ export function SectionGrid({
       speaking.current = place
       if (place) withCell(place.id, place.kind, (handle) => handle.markSpeech(range))
     },
+    markSpokenWordIn: (place, word) => handles.current.get(cellKey(place.id, place.kind))?.markSpokenWord(word),
   }))
 
   const changeView = (change: (current: DocumentView) => DocumentView) => parent.current.onViewChange(change)

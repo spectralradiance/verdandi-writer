@@ -2,7 +2,7 @@ import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import type { FolderListing } from '../shared/ipc'
-import { listDirectory } from './fileService'
+import { documentNoteOf, isInside, listDirectory } from './fileService'
 
 /** A folder's subfolders and text files, for the sidebar. */
 export async function readFolder(folder: string): Promise<FolderListing> {
@@ -62,6 +62,28 @@ export function renameFile(file: string, name: string): Promise<string> {
   const extension = path.extname(file)
   const withExtension = path.extname(name.trim()) || !extension ? name.trim() : `${name.trim()}${extension}`
   return renameEntry(file, withExtension)
+}
+
+/** Moves a file, a folder or a document folder into another folder and returns its new path. Nothing is replaced. */
+export async function moveEntry(source: string, folder: string): Promise<string> {
+  const name = path.basename(source)
+  const target = path.join(folder, name)
+  if (path.relative(source, target) === '') return source
+  if (isInside(source, folder)) throw new Error(`“${name}” can’t be moved into itself.`)
+  if (await documentNoteOf(folder)) throw new Error(`“${path.basename(folder)}” is a document, so it can’t hold others.`)
+  if (await exists(target)) throw new Error(`“${path.basename(folder)}” already has something called “${name}”.`)
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await rename(source, target)
+      return target
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'EXDEV') throw new Error('It can’t be moved to another drive from here.', { cause: error })
+      // Something else, such as a sync program, can have a file open for a moment.
+      if (attempt >= 5 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw error
+      await new Promise((resolve) => setTimeout(resolve, 100 * attempt))
+    }
+  }
 }
 
 export interface TrashedFile {

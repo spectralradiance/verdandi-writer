@@ -5,7 +5,9 @@
 import { sentenceRanges } from '@norn-apps/speech'
 
 import { CELL_PAUSE, ROW_PAUSE, speakableText, speechSegments } from '../../shared/speech'
+import { rawRange } from '../../shared/spokenWords'
 import type { MarkdownEditorHandle } from './editor/MarkdownEditor'
+import { sentenceHighlight, wordHighlight } from './speechFade'
 
 /** A piece to say. Each source adds what it needs to find the words again. */
 export interface Piece {
@@ -22,6 +24,8 @@ export interface ReadingSource {
   gather(resume: Piece | null): { pieces: Piece[]; index: number }
   /** Highlights a piece and keeps it in view, or clears the highlight (null). */
   show(piece: Piece | null): void
+  /** Highlights a word of the piece being said, [start, end) in its text. */
+  showWord(piece: Piece, start: number, end: number): void
 }
 
 interface SectionPiece extends Piece {
@@ -29,6 +33,8 @@ interface SectionPiece extends Piece {
   kind: string
   start: number
   end: number
+  /** The section's text from `start` to `end`, before its whitespace was evened out. */
+  raw: string
 }
 
 /** The document's sections: one layer, from the selection or the top of the screen. */
@@ -38,8 +44,10 @@ export function editorSource(editor: { readonly current: MarkdownEditorHandle | 
       const from = resume as SectionPiece | null
       const source = editor.current?.speechRows?.(from ? { id: from.row, kind: from.kind, offset: from.start } : null)
       if (!source) return { pieces: [], index: 0 }
-      const pieces: SectionPiece[] = source.rows.flatMap((row) =>
-        speechSegments(row.id, row.text).map((segment) => ({ ...segment, kind: source.kind })))
+      const pieces: SectionPiece[] = source.rows.flatMap((row) => {
+        const said = speakableText(row.text)
+        return speechSegments(row.id, row.text).map((segment) => ({ ...segment, kind: source.kind, raw: said.slice(segment.start, segment.end) }))
+      })
       const start = source.start
       if (!start) return { pieces, index: 0 }
       // The piece the start is in, else the first piece after it.
@@ -52,12 +60,17 @@ export function editorSource(editor: { readonly current: MarkdownEditorHandle | 
       const section = piece as SectionPiece | null
       editor.current?.markSpeechIn?.(section ? { id: section.row, kind: section.kind } : null, section ? { from: section.start, to: section.end } : null)
     },
+    showWord(piece, start, end) {
+      const section = piece as SectionPiece
+      const range = rawRange(section.raw, start, end)
+      if (range) editor.current?.markSpokenWordIn?.({ id: section.row, kind: section.kind }, { from: range[0], to: range[1] })
+    },
   }
 }
 
 /** Only the selected text of a document, whole sentences or not; reading it again reads the same place. */
 export function selectedTextSource(editor: { readonly current: MarkdownEditorHandle | null }): ReadingSource {
-  const { show } = editorSource(editor)
+  const { show, showWord } = editorSource(editor)
   const selected = editor.current?.speechRows?.(null)
   return {
     gather(resume) {
@@ -72,12 +85,13 @@ export function selectedTextSource(editor: { readonly current: MarkdownEditorHan
         const piece = { from: Math.max(segment.start, offset), to: Math.min(segment.end, end) }
         const words = said.slice(piece.from, piece.to).replace(/\s+/g, ' ').trim()
         return piece.from < piece.to && /[\p{L}\p{N}]/u.test(words)
-          ? [{ row: start.id, kind: selected.kind, start: piece.from, end: piece.to, text: words, pause: segment.pause }] : []
+          ? [{ row: start.id, kind: selected.kind, start: piece.from, end: piece.to, text: words, raw: said.slice(piece.from, piece.to), pause: segment.pause }] : []
       })
       const from = resume as SectionPiece | null
       return { pieces, index: from ? Math.max(0, pieces.findIndex((piece) => piece.end > from.start)) : 0 }
     },
     show,
+    showWord,
   }
 }
 
@@ -87,7 +101,6 @@ export const READ_TEXT = 'data-read-aloud-text'
 
 /** Elements that hold a run of text of their own, read as a unit like a paragraph. */
 const LEAF_BLOCKS = 'p, li, h1, h2, h3, h4, h5, h6, pre, blockquote, td, th, dt, dd, figcaption'
-const HIGHLIGHT = 'verdandi-speech'
 
 interface DomPiece extends Piece {
   /** Index of the block among the root's blocks. */
@@ -124,7 +137,9 @@ function rangeIn(block: Element, start: number, end: number): Range | null {
     return found ? { node: found.node, offset: Math.min(offset - found.start, found.node.data.length) } : null
   }
   const from = locate(start)
-  const to = locate(end)
+  // Its end is in the text its last character is in, not the start of the next.
+  const last = locate(Math.max(start, end - 1))
+  const to = last && { node: last.node, offset: Math.min(last.offset + (end > start ? 1 : 0), last.node.data.length) }
   if (!from || !to) return null
   const range = block.ownerDocument.createRange()
   range.setStart(from.node, from.offset)
@@ -174,9 +189,9 @@ export function domSource(root: Element, from: { node: Node; offset: number } | 
       return { pieces, index: Math.max(0, index) }
     },
     show(piece) {
-      const highlights = typeof CSS !== 'undefined' ? CSS.highlights : undefined
+      wordHighlight.show(null)
       if (!piece) {
-        highlights?.delete(HIGHLIGHT)
+        sentenceHighlight.show(null)
         return
       }
       const { block, start, end } = piece as DomPiece
@@ -184,12 +199,18 @@ export function domSource(root: Element, from: { node: Node; offset: number } | 
       if (!element?.isConnected) return
       const range = rangeIn(element, start, end)
       if (!range) return
-      highlights?.set(HIGHLIGHT, new Highlight(range))
+      sentenceHighlight.show(() => (element.isConnected ? rangeIn(element, start, end) : null))
       const box = range.getBoundingClientRect()
       const scroller = element.closest(`[${READ_ROOT}]`)
       const view = scroller?.getBoundingClientRect()
       if (!view || box.top < view.top || box.bottom > view.bottom) element.scrollIntoView({ block: 'nearest' })
       if (view && box.bottom > view.bottom) scroller?.scrollBy({ top: box.bottom - view.bottom + 48 })
+    },
+    showWord(piece, from, to) {
+      const { block, start, end } = piece as DomPiece
+      const element = blocks[block]
+      const range = element && rawRange((element.textContent ?? '').slice(start, end), from, to)
+      if (range) wordHighlight.show(() => (element.isConnected ? rangeIn(element, start + range[0], start + range[1]) : null))
     },
   }
 }

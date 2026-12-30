@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import type { SnapshotEntry } from '../shared/ipc'
+import { isWithin, movedPath } from '../shared/paths'
 import { countWords } from '../shared/text'
 
 const AUTOMATIC_INTERVAL_MS = 10 * 60 * 1000
@@ -49,6 +50,29 @@ export class SnapshotStore {
 
   async manual(file: string, text: string, label: string): Promise<SnapshotEntry> {
     return this.capture(file, text, label.trim() || 'Snapshot', await this.index(file))
+  }
+
+  /** Keeps versions with their document when it, or a folder around it, is moved or renamed. */
+  async moved(from: string, to: string): Promise<void> {
+    for (const name of await readdir(this.directory).catch(() => [])) {
+      const old = path.join(this.directory, name)
+      const stored = await readFile(path.join(old, 'index.json'), 'utf8').then((text) => JSON.parse(text) as SnapshotIndex, () => null)
+      if (typeof stored?.path !== 'string' || !Array.isArray(stored.entries) || !isWithin(stored.path, from)) continue
+      const file = movedPath(stored.path, from, to)
+      const folder = this.folder(file)
+      if (folder === old) continue
+      // Versions of a document that was there before stay, in with these.
+      const index = await this.index(file)
+      await mkdir(folder, { recursive: true })
+      for (const entry of stored.entries) {
+        if (index.entries.some((item) => item.id === entry.id)) continue
+        const copied = await copyFile(path.join(old, `${entry.id}.md`), path.join(folder, `${entry.id}.md`)).then(() => true, () => false)
+        if (copied) index.entries.push(entry)
+      }
+      index.entries.sort((a, b) => a.at.localeCompare(b.at))
+      await this.saveIndex(file, index)
+      await rm(old, { recursive: true, force: true })
+    }
   }
 
   private async capture(file: string, text: string, label: string | null, index: SnapshotIndex): Promise<SnapshotEntry> {

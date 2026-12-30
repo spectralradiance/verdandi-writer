@@ -509,6 +509,12 @@ button[aria-pressed='true'] {
   background: var(--selection);
 }
 
+/* The folder a dragged document or folder would go in */
+.tree-drop {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
 .tree-root .tree-row {
   font-weight: 600;
 }
@@ -3122,9 +3128,84 @@ button.primary {
   white-space: nowrap;
 }
 
-/* The sentence being read aloud in rendered text, such as the AI panel's replies */
-::highlight(verdandi-speech) {
+/* What is being read aloud, in the steps it fades through (see speechFade.ts): the sentence, and the word over it */
+::highlight(verdandi-speech-1) {
+  background-color: color-mix(in srgb, var(--accent) 1.25%, transparent);
+}
+
+::highlight(verdandi-speech-2) {
+  background-color: color-mix(in srgb, var(--accent) 2.5%, transparent);
+}
+
+::highlight(verdandi-speech-3) {
+  background-color: color-mix(in srgb, var(--accent) 3.75%, transparent);
+}
+
+::highlight(verdandi-speech-4) {
+  background-color: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+::highlight(verdandi-speech-5) {
+  background-color: color-mix(in srgb, var(--accent) 6.25%, transparent);
+}
+
+::highlight(verdandi-speech-6) {
+  background-color: color-mix(in srgb, var(--accent) 7.5%, transparent);
+}
+
+::highlight(verdandi-speech-7) {
+  background-color: color-mix(in srgb, var(--accent) 8.75%, transparent);
+}
+
+::highlight(verdandi-speech-8) {
+  background-color: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+::highlight(verdandi-speech-word-1) {
+  background-color: color-mix(in srgb, var(--accent) 2.75%, transparent);
+}
+
+::highlight(verdandi-speech-word-2) {
+  background-color: color-mix(in srgb, var(--accent) 5.5%, transparent);
+}
+
+::highlight(verdandi-speech-word-3) {
+  background-color: color-mix(in srgb, var(--accent) 8.25%, transparent);
+}
+
+::highlight(verdandi-speech-word-4) {
+  background-color: color-mix(in srgb, var(--accent) 11%, transparent);
+}
+
+::highlight(verdandi-speech-word-5) {
+  background-color: color-mix(in srgb, var(--accent) 13.75%, transparent);
+}
+
+::highlight(verdandi-speech-word-6) {
+  background-color: color-mix(in srgb, var(--accent) 16.5%, transparent);
+}
+
+::highlight(verdandi-speech-word-7) {
+  background-color: color-mix(in srgb, var(--accent) 19.25%, transparent);
+}
+
+::highlight(verdandi-speech-word-8) {
   background-color: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+@keyframes speech-in {
+  from {
+    background-color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cm-editor .cm-speech,
+  .cm-editor .cm-md-table th,
+  .cm-editor .cm-md-table td {
+    animation: none;
+    transition: none;
+  }
 }
 
 /* Pane edges: drag to resize */
