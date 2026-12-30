@@ -1,11 +1,16 @@
 import {
   AuthError,
   connect as connectRemote,
+  connectDrive,
+  type Connection,
+  type DriveKind,
   EMPTY_BASE,
   type Fetch,
+  type HostKind,
   type LocalFiles,
   mergeText,
   NotFoundError,
+  type OAuthClient,
   type Remote,
   type RemoteConfig,
   remoteFor,
@@ -14,7 +19,8 @@ import {
   tokenHelp,
 } from '@norn-apps/git-sync'
 
-// Git sync of the workspace (PLAN.md Phase 7). One repository holds the workspace folders as
+// Sync of the workspace (PLAN.md Phase 7), through a Git repository or a folder in Dropbox or
+// Google Drive, which the package treats alike. One repository holds the workspace folders as
 // its top-level folders; desktop syncs the folder that holds them, the phone keeps its own copy.
 // Both go through the host's API (@norn-apps/git-sync), so there is never a .git folder to
 // trip up Google Drive or another sync tool. Files merge line by line; where both sides edited
@@ -63,6 +69,8 @@ export type SyncStatus =
   | { state: 'error'; message: string; needsReconnect: boolean; lastSynced?: string }
 
 export interface SyncRepo {
+  /** The Git host, or the cloud drive. Left out of settings saved before there were drives. */
+  host?: HostKind
   name: string
   webUrl: string
   isPrivate: boolean
@@ -193,14 +201,23 @@ export class SyncController {
   /** Checks the address and token, saves them, and runs the first sync, which merges this device's files with the repository's. */
   async connect(url: string, token: string): Promise<SyncSnapshot> {
     await this.load()
-    const { config, info } = await connectRemote(url, token.trim(), this.options.fetch)
+    return this.use(await connectRemote(url, token.trim(), this.options.fetch), token.trim())
+  }
+
+  /** The same for a cloud drive, with the token its sign-in ended with. */
+  async connectDrive(kind: DriveKind, client: OAuthClient, token: string, folder: string): Promise<SyncSnapshot> {
+    await this.load()
+    return this.use(await connectDrive(kind, client, token, folder, this.options.fetch), token)
+  }
+
+  private async use({ config, info }: Connection, token: string): Promise<SyncSnapshot> {
     if (!info.canPush) throw new Error(`The token can read ${info.name} but not change it. Give it write access to the repository's contents.`)
-    this.token = token.trim()
+    this.token = token
     this.remote = null
     this.saved = {
       config,
       branch: info.defaultBranch,
-      repo: { name: info.name, webUrl: info.webUrl, isPrivate: info.isPrivate },
+      repo: { host: info.host, name: info.name, webUrl: info.webUrl, isPrivate: info.isPrivate },
       base: EMPTY_BASE,
       conflicts: [],
     }

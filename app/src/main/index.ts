@@ -128,6 +128,11 @@ const desktopSync = new DesktopSync({
     mainWindow?.webContents.send(IPC.workspaceChanged, workspaceState())
   },
   trash: (target) => shell.trashItem(target),
+  openPage: async (url) => {
+    await shell.openExternal(url)
+  },
+  // The page left the app behind the browser; bring it back.
+  signedIn: () => mainWindow?.focus(),
   send: (state) => mainWindow?.webContents.send(IPC.syncChanged, state),
 })
 
@@ -590,6 +595,12 @@ function registerIpc(): void {
   ipcMain.handle(IPC.syncState, () => desktopSync.state())
   ipcMain.handle(IPC.syncConnect, (_event, url: unknown, token: unknown, folder: unknown) =>
     desktopSync.connect(text(url), text(token), typeof folder === 'string' && folder ? folder : null))
+  ipcMain.handle(IPC.syncDrives, () => desktopSync.drives())
+  ipcMain.handle(IPC.syncSignIn, (_event, drive: unknown, folder: unknown) => {
+    if (drive !== 'dropbox' && drive !== 'googledrive') throw new TypeError('Unknown drive')
+    return desktopSync.signIn(drive, typeof folder === 'string' && folder ? folder : null)
+  })
+  ipcMain.handle(IPC.syncFinishSignIn, (_event, code: unknown) => desktopSync.finishSignIn(text(code)))
   ipcMain.handle(IPC.syncDisconnect, () => desktopSync.disconnect())
   ipcMain.handle(IPC.syncNow, () => desktopSync.now())
   ipcMain.handle(IPC.syncDismiss, (_event, id: unknown) => desktopSync.dismiss(typeof id === 'string' ? id : null))

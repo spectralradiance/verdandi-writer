@@ -216,6 +216,9 @@ const api: VerdandiApi = {
   sync: {
     state: () => ipcRenderer.invoke(IPC.syncState),
     connect: (url, token, folder) => ipcRenderer.invoke(IPC.syncConnect, url, token, folder),
+    drives: () => ipcRenderer.invoke(IPC.syncDrives),
+    signIn: (drive, folder) => ipcRenderer.invoke(IPC.syncSignIn, drive, folder),
+    finishSignIn: (code) => ipcRenderer.invoke(IPC.syncFinishSignIn, code),
     disconnect: () => ipcRenderer.invoke(IPC.syncDisconnect),
     now: () => ipcRenderer.invoke(IPC.syncNow),
     dismiss: (id) => ipcRenderer.invoke(IPC.syncDismiss, id),

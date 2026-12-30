@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Check, Copy, RefreshCw, X } from 'lucide-react'
 
+import { DRIVE_FOLDER, DRIVE_NAMES, type DriveKind, unregistered } from '../../shared/drives'
 import type { SyncState } from '../../shared/ipc'
 import type { SyncConflict, SyncStatus } from '../../shared/sync'
 import { errorMessage } from './target'
@@ -79,17 +80,26 @@ function ConflictRow({ conflict, onDismiss }: { conflict: SyncConflict; onDismis
 
 /**
  * Settings › Sync: connect the workspace to a private Git repository (GitHub, GitLab, Codeberg
- * or another Forgejo), see the last sync, and review the places both devices edited.
+ * or another Forgejo), Dropbox or Google Drive, see the last sync, and review the places both devices edited.
  */
 export function SyncSettings() {
   const state = useSyncState()
   const desktop = window.verdandi.window.platform !== 'web'
+  const [place, setPlace] = useState<'git' | DriveKind>('git')
+  const [drives, setDrives] = useState<Awaited<ReturnType<typeof window.verdandi.sync.drives>> | null>(null)
+  /** Dropbox's page, while it has a code to give. */
+  const [codeFrom, setCodeFrom] = useState<string | null>(null)
+  const [code, setCode] = useState('')
   const [url, setUrl] = useState('')
   const [token, setToken] = useState('')
   const [folder, setFolder] = useState<string | null>(null)
   const [help, setHelp] = useState<{ url: string; steps: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
+
+  useEffect(() => {
+    void window.verdandi.sync.drives().then(setDrives, () => {})
+  }, [])
 
   useEffect(() => {
     let live = true
@@ -105,7 +115,7 @@ export function SyncSettings() {
   const run = (action: () => Promise<unknown>) => {
     setBusy(true)
     setMessage(null)
-    action().then(() => setToken(''), (reason: unknown) => setMessage(errorMessage(reason))).finally(() => setBusy(false))
+    action().then(() => { setToken(''); setCode('') }, (reason: unknown) => setMessage(errorMessage(reason))).finally(() => setBusy(false))
   }
   const status = state.status
 
@@ -114,8 +124,19 @@ export function SyncSettings() {
     return (
       <div className="settings-section sync-settings">
         <p className="lexical-hint">
-          Keep your workspace in a private Git repository, to write on your phone and here. Each workspace folder becomes a folder in the repository.
-          Sync uses the host’s web API, so no Git install is needed and nothing is added to your folders.
+          Keep your workspace in a place of your own, to write on your phone and here. Both devices need the same one.
+        </p>
+        <label className="settings-row">
+          <span className="settings-label">Sync with</span>
+          <select value={place} disabled={busy} onChange={(event) => { setPlace(event.target.value as typeof place); setMessage(null); setCodeFrom(null) }}>
+            <option value="git">Git repository</option>
+            <option value="dropbox">Dropbox</option>
+            <option value="googledrive">Google Drive</option>
+          </select>
+        </label>
+        {place === 'git' ? <>
+        <p className="lexical-hint sync-help">
+          A private repository on GitHub, GitLab, Codeberg or another Forgejo. It keeps every version. No Git install is needed, and nothing is added to your folders.
         </p>
         <label className="settings-row">
           <span className="settings-label">Repository</span>
@@ -130,6 +151,15 @@ export function SyncSettings() {
             {help.steps} <a href={help.url} target="_blank" rel="noreferrer">Make a token</a>
           </p>
         )}
+        </> : (
+          <p className="lexical-hint sync-help">
+            {drives?.[place] === 'unregistered' ? unregistered(place)
+              : drives?.[place] === 'desktop' ? `${DRIVE_NAMES[place]} works in the desktop app only: it doesn’t give a browser a lasting sign-in. To sync with a phone, use Dropbox or a Git repository.`
+                : `Your documents go in a “${DRIVE_FOLDER}” folder in your ${DRIVE_NAMES[place]}, as ordinary files. Verdandi can’t see the rest of it. ${place === 'dropbox'
+                  ? 'Dropbox keeps earlier versions for 30 days or more.'
+                  : 'Files you add to that folder yourself don’t sync, but edits to files already there do. Google keeps earlier versions for 30 days.'}`}
+          </p>
+        )}
         {desktop && (
           <div className="settings-row">
             <span className="settings-label">Folder</span>
@@ -141,20 +171,40 @@ export function SyncSettings() {
         )}
         <div className="settings-row">
           <span className="settings-label" />
-          <button type="button" disabled={busy || !url.trim() || !token.trim() || (desktop && !target)}
-            onClick={() => run(() => window.verdandi.sync.connect(url.trim(), token.trim(), desktop ? target : null))}>
-            {busy ? 'Connecting…' : 'Connect and sync'}
-          </button>
+          {place === 'git' ? (
+            <button type="button" disabled={busy || !url.trim() || !token.trim() || (desktop && !target)}
+              onClick={() => run(() => window.verdandi.sync.connect(url.trim(), token.trim(), desktop ? target : null))}>
+              {busy ? 'Connecting…' : 'Connect and sync'}
+            </button>
+          ) : (
+            <button type="button" disabled={busy || drives?.[place] !== 'ready' || (desktop && !target)}
+              onClick={() => run(async () => {
+                const result = await window.verdandi.sync.signIn(place, desktop ? target : null)
+                setCodeFrom('codeFrom' in result ? result.codeFrom : null)
+              })}>
+              {busy && !codeFrom ? 'Waiting for your browser…' : codeFrom ? 'Start again' : `Sign in to ${DRIVE_NAMES[place]}`}
+            </button>
+          )}
         </div>
+        {codeFrom && (
+          <form className="settings-row" onSubmit={(event) => { event.preventDefault(); run(() => window.verdandi.sync.finishSignIn(code)) }}>
+            <label className="settings-label" htmlFor="sync-code">Code from <a href={codeFrom} target="_blank" rel="noreferrer">Dropbox</a></label>
+            <span className="sync-folder">
+              <input id="sync-code" value={code} onChange={(event) => setCode(event.target.value)} placeholder="Paste the code it shows" spellCheck={false} autoComplete="off" autoCapitalize="off" />
+              <button type="submit" disabled={busy || !code.trim()}>{busy ? 'Connecting…' : 'Connect and sync'}</button>
+            </span>
+          </form>
+        )}
         {message && <p className="sync-error" role="alert">{message}</p>}
       </div>
     )
   }
 
+  const drive = state.repo.host === 'dropbox' || state.repo.host === 'googledrive'
   return (
     <div className="settings-section sync-settings">
       <div className="settings-row">
-        <span className="settings-label">Repository</span>
+        <span className="settings-label">{drive ? 'Synced with' : 'Repository'}</span>
         <span>
           <a href={state.repo.webUrl} target="_blank" rel="noreferrer">{state.repo.name}</a>
           {!state.repo.isPrivate && <strong className="sync-error"> · public: anyone can read it</strong>}
@@ -178,14 +228,14 @@ export function SyncSettings() {
       {status.state === 'error' && (
         <p className="sync-error" role="alert">
           {status.message}
-          {status.needsReconnect && ' Disconnect and connect again with a new token.'}
+          {status.needsReconnect && ` Disconnect and ${drive ? 'sign in again' : 'connect again with a new token'}.`}
         </p>
       )}
       {message && <p className="sync-error" role="alert">{message}</p>}
       <div className="settings-row">
         <span className="settings-label" />
         <button type="button" disabled={busy} onClick={() => {
-          if (window.confirm('Stop syncing? Your files stay where they are, here and in the repository.')) run(() => window.verdandi.sync.disconnect())
+          if (window.confirm('Stop syncing? Your files stay where they are, here and in the ' + (drive ? 'drive.' : 'repository.'))) run(() => window.verdandi.sync.disconnect())
         }}>Disconnect</button>
       </div>
       <h3 className="sync-heading">
