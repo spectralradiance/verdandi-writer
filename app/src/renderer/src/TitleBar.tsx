@@ -126,7 +126,7 @@ export function TitleBar({ folderSlot, actionsSlot, panes, appMenu, tucked = fal
     <header ref={bar} className={`titlebar${macOS ? ' titlebar-mac' : ''}${tucked ? ' titlebar-tucked' : ''}`} style={{ height: TITLE_BAR_HEIGHT }}>
       {appMenu && (
         <DropdownMenu items={appMenu} trigger={(
-          <button type="button" className="titlebar-button titlebar-hamburger" aria-label="Menu" title="Menu">
+          <button type="button" className="titlebar-button titlebar-appmenu" aria-label="Menu" title="Menu">
             <Menu size={16} strokeWidth={1.8} aria-hidden="true" />
           </button>
         )} />

@@ -8,6 +8,7 @@ import { normalizeAiConfig } from '../shared/ai'
 import type { DictionaryStatus, SearchStatus, SidecarStatus, SyncState, VerdandiApi, WorkspaceState } from '../shared/ipc'
 import { normalizePreferences, type Preferences } from '../shared/preferences'
 import { setLocalFileUrlResolver } from '../shared/paths'
+import { DRIVE_FOLDER, dropboxClient, unregistered } from '../shared/drives'
 import { SyncController, type SyncSaved, type SyncStore, tokenHelp } from '../shared/sync'
 import { BackupStore, PathGuard, writeTextDocument } from '../main/fileService'
 import {
@@ -18,7 +19,7 @@ import { LexiconStore } from '../main/lexicon'
 import { SnapshotStore } from '../main/snapshots'
 import { folderFiles } from '../main/syncFolder'
 import { createFolder, moveEntry, readFolder, renameFile, renameFolder, restoreFile, trashFile, type TrashedFile, validateName } from '../main/workspaceService'
-import { knownHost, parseRepoUrl } from '@norn-apps/git-sync'
+import { knownHost, parseRepoUrl, type SignIn, startSignIn } from '@norn-apps/git-sync'
 import * as fs from './fs'
 import path from './path'
 
@@ -125,6 +126,8 @@ class LocalSyncStore implements SyncStore {
 
 const syncListeners = new Set<(state: SyncState) => void>()
 let controller: SyncController
+/** A Dropbox sign-in waiting for its code. */
+let waiting: SignIn | null = null
 
 const syncState = (): SyncState => ({ ...controller.getSnapshot(), defaultFolder: null })
 
@@ -468,6 +471,25 @@ export const webApi: VerdandiApi = {
     },
     connect: async (url, token) => {
       await controller.connect(url, token)
+      workspaceChanged()
+      return syncState()
+    },
+    // Google gives a page in a browser no lasting sign-in, only an hour at a time.
+    drives: async () => ({ dropbox: dropboxClient() ? 'ready' : 'unregistered', googledrive: 'desktop' }),
+    signIn: async (drive) => {
+      if (drive !== 'dropbox') throw new Error('Google Drive works in the desktop app only.')
+      const client = dropboxClient()
+      if (!client) throw new Error(unregistered(drive))
+      waiting = await startSignIn(drive, client)
+      window.open(waiting.url, '_blank', 'noopener')
+      return { codeFrom: waiting.url }
+    },
+    finishSignIn: async (code) => {
+      const client = dropboxClient()
+      if (!waiting || !client) throw new Error('Start the sign-in again.')
+      const token = await waiting.finish(code)
+      waiting = null
+      await controller.connectDrive('dropbox', client, token, DRIVE_FOLDER)
       workspaceChanged()
       return syncState()
     },

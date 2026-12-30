@@ -274,6 +274,7 @@ import type { StyleMetrics, StylePoint } from './analysis'
 import type { SavedView } from './views'
 import type { AiConfig, AiEvent, AiMessage, AiRunRequest, AiSettingsState, SecretName } from './ai'
 import type { Preferences } from './preferences'
+import type { DriveKind } from './drives'
 import type { SyncSnapshot } from './sync'
 import type { NotesEvent, NotesMode, NotesPassage, NotesResults, NotesState } from './notesAsk'
 import type { SessionRecord } from './sessions'
@@ -591,6 +592,14 @@ export interface VerdandiApi {
     state(): Promise<SyncState>
     /** Checks the address and token, saves them and runs the first sync; desktop syncs `folder`. */
     connect(url: string, token: string, folder: string | null): Promise<SyncState>
+    /** Which cloud drives can be used here: `unregistered` needs a key in the build, `desktop` the desktop app. */
+    drives(): Promise<Record<DriveKind, 'ready' | 'unregistered' | 'desktop'>>
+    /**
+     * Opens the drive's sign-in page in the browser. Google Drive then connects and syncs by itself;
+     * Dropbox shows a code there to give to `finishSignIn`.
+     */
+    signIn(drive: DriveKind, folder: string | null): Promise<{ state: SyncState } | { codeFrom: string }>
+    finishSignIn(code: string): Promise<SyncState>
     disconnect(): Promise<SyncState>
     /** Syncs now; resolves when done. */
     now(): Promise<SyncState>
@@ -732,6 +741,9 @@ export const IPC = {
   searchProgress: 'search:progress',
   syncState: 'sync:state',
   syncConnect: 'sync:connect',
+  syncDrives: 'sync:drives',
+  syncSignIn: 'sync:sign-in',
+  syncFinishSignIn: 'sync:finish-sign-in',
   syncDisconnect: 'sync:disconnect',
   syncNow: 'sync:now',
   syncDismiss: 'sync:dismiss',

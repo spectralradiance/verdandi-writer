@@ -208,11 +208,36 @@ Verdandi can keep your workspace in a private Git repository, so the same docume
 
 Each workspace folder is a top-level folder in the repository. Only text files inside them sync: `.md`, `.markdown`, `.txt`, `.yaml`, `.yml` and `.svg` (so `attachments/*.svg` and `.verdandi/views.yaml` go along). Files beside the workspace folders, hidden folders other than `.verdandi`, and `.verdandi/converted` and `.verdandi/original` stay on the device. Images in other formats, and text files that aren't UTF-8, don't sync yet.
 
-The desktop syncs at launch, 20 seconds after a save, when its window comes to the front (if the last sync was over a minute ago), and every 5 minutes, so edits made in Drive or by other tools reach the repository too. Open documents reload when a sync changes their files. The status bar shows the state; click it to open Settings › Sync, which has **Sync now**.
+The desktop syncs at launch, 20 seconds after a save, when its window comes to the front (if the last sync was over a minute ago), and every 5 minutes, so edits made in Drive or by other tools go along too. Open documents reload when a sync changes their files. The status bar shows the state; click it to open Settings › Sync, which has **Sync now**.
 
 When both devices changed a file, the changes merge line by line. When both changed the same lines, this device's lines stay in the file and the other device's are listed under **Edited on both devices** in Settings › Sync, where you can copy them back in. Nothing is lost: the repository also keeps every version.
 
 The token is stored encrypted on the desktop (Windows DPAPI through Electron's safeStorage), and in the app's own storage on the phone. Disconnecting forgets it.
+
+### Cloud drives
+
+**Settings › Sync** can also use Dropbox or Google Drive in place of a repository. The documents go in a folder of ordinary files that Verdandi makes there: `Verdandi` in My Drive, or `Apps/<your app's name>/Verdandi` in Dropbox. The same files sync, and edits merge the same way. Verdandi can't see the rest of the drive.
+
+| | Desktop | Phone and browser | Earlier versions |
+| --- | --- | --- | --- |
+| Git repository | yes | yes | all of them |
+| Dropbox | yes | yes | 30 days or more |
+| Google Drive | yes | no: Google gives a browser no lasting sign-in | 30 days |
+
+Put the synced copy in one place only: don't also keep the workspace folder itself inside that same Dropbox or Drive folder.
+
+Dropbox and Google each want the app registered with them once, by whoever builds it. It's free.
+
+- **Dropbox:** at [dropbox.com/developers/apps](https://www.dropbox.com/developers/apps), create an app with **Scoped access** and **App folder**. On its **Permissions** tab turn on `files.metadata.read`, `files.content.read` and `files.content.write`. On **Settings**, leave **Allow public clients** on, and copy the **App key**. The app secret isn't used.
+- **Google Drive:** in the [Google Cloud console](https://console.cloud.google.com), make a project and enable the **Google Drive API**. Set up the consent screen for **External** users with the scope `drive.file`, and publish it: while it's in testing, sign-ins end after 7 days. Then create an **OAuth client ID** of the type **Desktop app**, and copy its ID and secret.
+
+Put them in `app/.env.local`, which Git ignores, and build again:
+
+```
+VITE_DROPBOX_KEY=…
+VITE_GOOGLE_CLIENT_ID=…
+VITE_GOOGLE_CLIENT_SECRET=…
+```
 
 ## Phone
 

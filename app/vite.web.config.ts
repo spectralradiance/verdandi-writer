@@ -46,6 +46,7 @@ export function schemeSwitch(): Plugin {
 
 export default defineConfig({
   root: web(''),
+  envDir: fileURLToPath(new URL('.', import.meta.url)),
   base: './',
   publicDir: web('public'),
   plugins: [
@@ -63,7 +64,7 @@ export default defineConfig({
       manifest: {
         name: 'Verdandi Writer',
         short_name: 'Verdandi',
-        description: 'Write and edit your Verdandi documents, synced through your own Git repository.',
+        description: 'Write and edit your Verdandi documents, synced through your own Git repository or Dropbox.',
         start_url: './',
         scope: './',
         display: 'standalone',

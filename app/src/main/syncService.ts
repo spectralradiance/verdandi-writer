@@ -1,8 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
-import { parseRepoUrl, knownHost } from '@norn-apps/git-sync'
+import { knownHost, type OAuthClient, parseRepoUrl, type SignIn, startSignIn } from '@norn-apps/git-sync'
+import { signInThroughBrowser } from '@norn-apps/git-sync/loopback'
 
+import { DRIVE_FOLDER, type DriveKind, dropboxClient, unregistered } from '../shared/drives'
 import type { SyncState } from '../shared/ipc'
 import { SyncController, type SyncSaved, type SyncStore, tokenHelp } from '../shared/sync'
 import type { Cipher } from './secrets'
@@ -14,6 +16,13 @@ const AFTER_SAVE_MS = 20_000
 const INTERVAL_MS = 5 * 60_000
 /** Window focus syncs when the last sync is older than this. */
 const STALE_MS = 60_000
+
+/** Google's desktop apps get a "client secret" that Google itself says isn't one, but wants sent. */
+const googleClient = (): OAuthClient | null => (import.meta.env.VITE_GOOGLE_CLIENT_ID
+  ? { id: import.meta.env.VITE_GOOGLE_CLIENT_ID, secret: import.meta.env.VITE_GOOGLE_CLIENT_SECRET }
+  : null)
+
+const clientFor = (kind: DriveKind) => (kind === 'dropbox' ? dropboxClient() : googleClient())
 
 interface StoredFile {
   folder: string | null
@@ -87,6 +96,10 @@ export interface DesktopSyncOptions {
   /** Adds workspace folders that came from the repository. */
   addRoots: (folders: string[]) => void
   trash: (target: string) => Promise<void>
+  /** Opens a drive's sign-in page in the user's browser. */
+  openPage: (url: string) => Promise<void>
+  /** The user is done in the browser. */
+  signedIn?: () => void
   send: (state: SyncState) => void
 }
 
@@ -100,6 +113,8 @@ export class DesktopSync {
   private controller: SyncController | null = null
   private unsubscribe: (() => void) | null = null
   private interval: ReturnType<typeof setInterval> | undefined
+  /** A Dropbox sign-in waiting for its code. */
+  private waiting: { signIn: SignIn; client: OAuthClient; folder: string } | null = null
 
   constructor(options: DesktopSyncOptions) {
     this.options = options
@@ -162,20 +177,59 @@ export class DesktopSync {
   }
 
   async connect(url: string, token: string, folder: string | null): Promise<SyncState> {
+    const target = await this.checkFolder(folder)
+    return this.connectWith(target, (controller) => controller.connect(url, token))
+  }
+
+  drives(): Record<DriveKind, 'ready' | 'unregistered'> {
+    const state = (kind: DriveKind) => (clientFor(kind) ? 'ready' : 'unregistered')
+    return { dropbox: state('dropbox'), googledrive: state('googledrive') }
+  }
+
+  async signIn(drive: DriveKind, folder: string | null): Promise<{ state: SyncState } | { codeFrom: string }> {
+    const client = clientFor(drive)
+    if (!client) throw new Error(unregistered(drive))
+    const target = await this.checkFolder(folder)
+    const signIn = await startSignIn(drive, client)
+    if (drive === 'dropbox') {
+      this.waiting = { signIn, client, folder: target }
+      await this.options.openPage(signIn.url)
+      return { codeFrom: signIn.url }
+    }
+    const { code, redirectUri } = await signInThroughBrowser({ url: signIn.url, open: this.options.openPage, app: 'Verdandi' })
+    this.options.signedIn?.()
+    const token = await signIn.finish(code, redirectUri)
+    return { state: await this.connectWith(target, (controller) => controller.connectDrive(drive, client, token, DRIVE_FOLDER)) }
+  }
+
+  async finishSignIn(code: string): Promise<SyncState> {
+    const waiting = this.waiting
+    if (!waiting) throw new Error('Start the sign-in again.')
+    const token = await waiting.signIn.finish(code)
+    this.waiting = null
+    return this.connectWith(waiting.folder, (controller) => controller.connectDrive('dropbox', waiting.client, token, DRIVE_FOLDER))
+  }
+
+  /** The folder to sync, once it's sure that only the workspace is in it. */
+  private async checkFolder(folder: string | null): Promise<string> {
     const target = folder ?? commonParent(this.options.roots())
     if (!target) throw new Error('Choose the folder that holds your workspace folders.')
     if (!existsSync(target)) throw new Error(`${target} does not exist.`)
-    // Every folder in it goes to the repository, so make sure that means only writing.
+    // Every folder in it goes to the repository or drive, so make sure that means only writing.
     const roots = this.options.roots().map((root) => path.resolve(root).toLowerCase())
     const others = (await syncedFolders(target)).filter((candidate) => !roots.includes(path.resolve(candidate).toLowerCase()))
     if (others.length) {
       const names = others.map((other) => `“${path.basename(other)}”`).join(', ')
       throw new Error(`${target} also holds ${names}, which ${others.length === 1 ? 'is' : 'are'} not in the workspace and would be synced too. Add ${others.length === 1 ? 'it' : 'them'} to the workspace, or choose a folder that holds only workspace folders.`)
     }
+    return target
+  }
+
+  private async connectWith(target: string, connect: (controller: SyncController) => Promise<unknown>): Promise<SyncState> {
     if (this.controller?.connected) await this.controller.disconnect()
     this.store.write({ folder: target })
     const controller = this.use(target)
-    await controller.connect(url, token)
+    await connect(controller)
     await this.start()
     return this.stateNow()
   }
