@@ -635,6 +635,8 @@ export interface VerdandiApi {
 }
 
 export interface SyncState extends SyncSnapshot {
+  /** Desktop: the folder being synced, which holds the workspace folders. */
+  folder: string | null
   /** Desktop: the folder sync would use if none is chosen, the one holding the workspace folders. */
   defaultFolder: string | null
 }

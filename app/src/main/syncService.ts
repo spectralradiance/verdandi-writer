@@ -6,7 +6,7 @@ import { signInThroughBrowser } from '@norn-apps/git-sync/loopback'
 
 import { DRIVE_FOLDER, type DriveKind, dropboxClient, unregistered } from '../shared/drives'
 import type { SyncState } from '../shared/ipc'
-import { SyncController, type SyncSaved, type SyncStore, tokenHelp } from '../shared/sync'
+import { createSyncController, dismissConflict, earlierConflicts, type SyncConflict, type SyncController, type SyncSaved, type SyncStore, tokenHelp } from '../shared/sync'
 import type { Cipher } from './secrets'
 import { folderFiles, syncedFolders } from './syncFolder'
 
@@ -14,8 +14,6 @@ import { folderFiles, syncedFolders } from './syncFolder'
 const AFTER_SAVE_MS = 20_000
 /** Sync on a timer too, so edits made in Drive, Obsidian or by other tools reach the repository. */
 const INTERVAL_MS = 5 * 60_000
-/** Window focus syncs when the last sync is older than this. */
-const STALE_MS = 60_000
 
 /** Google's desktop apps get a "client secret" that Google itself says isn't one, but wants sent. */
 const googleClient = (): OAuthClient | null => (import.meta.env.VITE_GOOGLE_CLIENT_ID
@@ -29,6 +27,7 @@ interface StoredFile {
   saved: SyncSaved | null
   /** The token, encrypted with the OS (DPAPI on Windows), base64. */
   token: string | null
+  conflicts: SyncConflict[]
 }
 
 /** Settings and token in <userData>/sync.json; the token encrypted like the AI keys. */
@@ -42,12 +41,13 @@ class FileStore implements SyncStore {
   }
 
   read(): StoredFile {
+    let stored: Partial<StoredFile> = {}
     try {
-      if (existsSync(this.file)) return { folder: null, saved: null, token: null, ...(JSON.parse(readFileSync(this.file, 'utf8')) as Partial<StoredFile>) }
+      if (existsSync(this.file)) stored = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<StoredFile>
     } catch {
       // A damaged file is treated as no sync set up.
     }
-    return { folder: null, saved: null, token: null }
+    return { folder: null, saved: null, token: null, conflicts: earlierConflicts(stored.saved ?? null), ...stored }
   }
 
   write(change: Partial<StoredFile>): void {
@@ -80,6 +80,14 @@ class FileStore implements SyncStore {
     if (token && !this.cipher.available()) throw new Error('This system cannot encrypt the token, so it will not be stored.')
     this.write({ token: token ? this.cipher.encrypt(token).toString('base64') : null })
   }
+
+  async loadConflicts() {
+    return this.read().conflicts
+  }
+
+  async saveConflicts(conflicts: SyncConflict[]) {
+    this.write({ conflicts })
+  }
 }
 
 /** The folder that holds every workspace folder, when they share one; sync's default. */
@@ -111,6 +119,7 @@ export class DesktopSync {
   private readonly options: DesktopSyncOptions
   private readonly store: FileStore
   private controller: SyncController | null = null
+  private folder: string | null = null
   private unsubscribe: (() => void) | null = null
   private interval: ReturnType<typeof setInterval> | undefined
   /** A Dropbox sign-in waiting for its code. */
@@ -125,11 +134,11 @@ export class DesktopSync {
 
   private use(folder: string): SyncController {
     this.unsubscribe?.()
-    const controller = new SyncController({
+    this.folder = folder
+    const controller = createSyncController({
       store: this.store,
       local: folderFiles(folder, { remove: this.options.trash }),
       device: 'desktop',
-      folder,
       onPulled: () => void this.addNewFolders(folder),
     })
     this.controller = controller
@@ -160,15 +169,13 @@ export class DesktopSync {
   /** When the window comes back to the front. */
   focused(): void {
     const controller = this.controller
-    if (!controller?.connected) return
-    const last = controller.getSnapshot().status
-    const lastSynced = 'lastSynced' in last ? last.lastSynced : undefined
-    if (last.state !== 'syncing' && (!lastSynced || Date.now() - Date.parse(lastSynced) > STALE_MS)) void controller.syncNow()
+    if (!controller) return
+    if (controller.stale && controller.getSnapshot().status.state !== 'syncing') void controller.syncNow()
   }
 
   private stateNow(): SyncState {
-    const snapshot = this.controller?.getSnapshot() ?? { status: { state: 'off' as const }, repo: null, folder: null, conflicts: [] }
-    return { ...snapshot, defaultFolder: commonParent(this.options.roots()) }
+    const snapshot = this.controller?.getSnapshot() ?? { status: { state: 'off' as const }, repo: null, conflicts: [] }
+    return { ...snapshot, folder: this.folder, defaultFolder: commonParent(this.options.roots()) }
   }
 
   async state(): Promise<SyncState> {
@@ -246,7 +253,7 @@ export class DesktopSync {
   }
 
   async dismiss(id: string | null): Promise<SyncState> {
-    await this.controller?.dismissConflict(id)
+    if (this.controller) await dismissConflict(this.controller, id)
     return this.stateNow()
   }
 

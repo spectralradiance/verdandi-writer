@@ -5,7 +5,7 @@ import path from 'node:path'
 import { MemoryRemote, type Remote } from '@norn-apps/git-sync'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { isSyncedPath, SyncController, type SyncSaved, type SyncStore } from '../shared/sync'
+import { createSyncController, dismissConflict, isSyncedPath, type SyncConflict, type SyncSaved, type SyncStore } from '../shared/sync'
 import { folderFiles, syncedFolders } from './syncFolder'
 
 // git-sync's connect() would ask a real host; these tests hand the controller a MemoryRemote.
@@ -37,6 +37,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 class MemoryStore implements SyncStore {
   saved: SyncSaved | null = null
   token: string | null = null
+  conflicts: SyncConflict[] = []
   async load() {
     return this.saved && structuredClone(this.saved)
   }
@@ -48,6 +49,12 @@ class MemoryStore implements SyncStore {
   }
   async saveToken(token: string | null) {
     this.token = token
+  }
+  async loadConflicts() {
+    return this.conflicts
+  }
+  async saveConflicts(conflicts: SyncConflict[]) {
+    this.conflicts = conflicts
   }
 }
 
@@ -82,7 +89,7 @@ async function device(name: string) {
   const root = path.join(scratch, name)
   await mkdir(root, { recursive: true })
   const pulled: string[] = []
-  const controller = new SyncController({ store: new MemoryStore(), local: folderFiles(root), device: name, onPulled: (paths) => pulled.push(...paths) })
+  const controller = createSyncController({ store: new MemoryStore(), local: folderFiles(root), device: name, onPulled: (paths) => pulled.push(...paths) })
   const file = (relative: string) => path.join(root, ...relative.split('/'))
   return {
     root,
@@ -169,7 +176,9 @@ describe('SyncController with folders on disk', () => {
     await desk.controller.syncNow()
     expect(await desk.read('Doc/Doc.md')).toBe(MAIN.replace('second', 'second, the phone’s way'))
 
-    await phone.controller.dismissConflict(conflict.id)
+    await phone.controller.disconnect()
+    expect(phone.controller.getSnapshot().conflicts).toEqual([conflict])
+    await dismissConflict(phone.controller, conflict.id)
     expect(phone.controller.getSnapshot().conflicts).toEqual([])
   })
 

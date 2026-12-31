@@ -9,7 +9,7 @@ import type { DictionaryStatus, SearchStatus, SidecarStatus, SyncState, Verdandi
 import { normalizePreferences, type Preferences } from '../shared/preferences'
 import { setLocalFileUrlResolver } from '../shared/paths'
 import { DRIVE_FOLDER, dropboxClient, unregistered } from '../shared/drives'
-import { SyncController, type SyncSaved, type SyncStore, tokenHelp } from '../shared/sync'
+import { createSyncController, dismissConflict, earlierConflicts, type SyncConflict, type SyncController, type SyncSaved, type SyncStore, tokenHelp } from '../shared/sync'
 import { BackupStore, PathGuard, writeTextDocument } from '../main/fileService'
 import {
   addAttachments, changeLayers, convertFileToFolder, createLayerDocument, isFolderDocument, readDocument, readViews, renameLayerDocument, restoreFolderDocument,
@@ -19,7 +19,7 @@ import { LexiconStore } from '../main/lexicon'
 import { SnapshotStore } from '../main/snapshots'
 import { folderFiles } from '../main/syncFolder'
 import { createFolder, moveEntry, readFolder, renameFile, renameFolder, restoreFile, trashFile, type TrashedFile, validateName } from '../main/workspaceService'
-import { knownHost, parseRepoUrl, type SignIn, startSignIn } from '@norn-apps/git-sync'
+import { knownHost, parseRepoUrl, type SignIn, startSignIn, syncInBrowser } from '@norn-apps/git-sync'
 import * as fs from './fs'
 import path from './path'
 
@@ -29,8 +29,7 @@ const TRASH = `${DEVICE}/trash`
 const PREFERENCES_KEY = 'verdandi.preferences'
 const SYNC_KEY = 'verdandi.sync'
 const TOKEN_KEY = 'verdandi.sync.token'
-/** Focus syncs when the last sync is older than this. */
-const STALE_MS = 60_000
+const CONFLICTS_KEY = 'verdandi.sync.conflicts'
 
 const notAvailable = (what: string) => () => Promise.reject(new Error(`${what} isn’t available on the phone yet.`))
 const noop = () => () => {}
@@ -122,6 +121,21 @@ class LocalSyncStore implements SyncStore {
     if (token) localStorage.setItem(TOKEN_KEY, token)
     else localStorage.removeItem(TOKEN_KEY)
   }
+  async loadConflicts() {
+    try {
+      const text = localStorage.getItem(CONFLICTS_KEY)
+      if (text) return JSON.parse(text) as SyncConflict[]
+      // Moved out of the connection straight away, before anything can forget it.
+      const earlier = earlierConflicts(await this.load())
+      if (earlier.length) await this.saveConflicts(earlier)
+      return earlier
+    } catch {
+      return []
+    }
+  }
+  async saveConflicts(conflicts: SyncConflict[]) {
+    localStorage.setItem(CONFLICTS_KEY, JSON.stringify(conflicts))
+  }
 }
 
 const syncListeners = new Set<(state: SyncState) => void>()
@@ -129,7 +143,7 @@ let controller: SyncController
 /** A Dropbox sign-in waiting for its code. */
 let waiting: SignIn | null = null
 
-const syncState = (): SyncState => ({ ...controller.getSnapshot(), defaultFolder: null })
+const syncState = (): SyncState => ({ ...controller.getSnapshot(), folder: null, defaultFolder: null })
 
 /** After a change the user made: sync once they pause. */
 function changed() {
@@ -502,7 +516,7 @@ export const webApi: VerdandiApi = {
       return syncState()
     },
     dismiss: async (id) => {
-      await controller.dismissConflict(id)
+      await dismissConflict(controller, id)
       return syncState()
     },
     chooseFolder: async () => null,
@@ -528,7 +542,7 @@ export async function installWebApi(options: { storeName?: string } = {}): Promi
   await fs.openStore(options.storeName)
   setLocalFileUrlResolver(imageUrl)
 
-  controller = new SyncController({
+  controller = createSyncController({
     store: new LocalSyncStore(),
     local: folderFiles('/', { remove: (target) => fs.rm(target, { force: true }) }),
     device: /iPhone|iPad/.test(navigator.userAgent) ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android' : 'web',
@@ -546,16 +560,5 @@ export async function installWebApi(options: { storeName?: string } = {}): Promi
   applyScheme(preferences().appearance.theme)
 
   await controller.load()
-  const stale = () => {
-    const status = controller.getSnapshot().status
-    const last = 'lastSynced' in status ? status.lastSynced : undefined
-    return !last || Date.now() - Date.parse(last) > STALE_MS
-  }
-  window.addEventListener('online', () => void controller.syncNow())
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && stale()) void controller.syncNow()
-    // Leaving the app: send what's waiting now rather than in a few seconds, which may never come.
-    if (document.visibilityState === 'hidden' && controller.connected) void controller.syncNow()
-  })
-  if (controller.connected) void controller.syncNow()
+  void syncInBrowser(controller)
 }

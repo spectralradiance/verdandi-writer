@@ -78,6 +78,27 @@ function ConflictRow({ conflict, onDismiss }: { conflict: SyncConflict; onDismis
   )
 }
 
+/** The places both devices edited. */
+function Conflicts({ conflicts, run }: { conflicts: SyncConflict[]; run: (action: () => Promise<unknown>) => void }) {
+  return (
+    <>
+      <h3 className="sync-heading">
+        Edited on both devices
+        {conflicts.length > 1 && <button type="button" className="sync-dismiss-all" onClick={() => run(() => window.verdandi.sync.dismiss(null))}>Dismiss all</button>}
+      </h3>
+      {conflicts.length === 0 ? (
+        <p className="lexical-hint">Nothing to review. When both devices change the same lines before syncing, this device’s lines stay in the file and the other device’s are listed here, to copy back in if you want them.</p>
+      ) : (
+        <ul className="sync-conflicts">
+          {conflicts.map((conflict) => (
+            <ConflictRow key={conflict.id} conflict={conflict} onDismiss={() => run(() => window.verdandi.sync.dismiss(conflict.id))} />
+          ))}
+        </ul>
+      )}
+    </>
+  )
+}
+
 /**
  * Settings › Sync: connect the workspace to a private Git repository (GitHub, GitLab, Codeberg
  * or another Forgejo), Dropbox or Google Drive, see the last sync, and review the places both devices edited.
@@ -196,6 +217,8 @@ export function SyncSettings() {
           </form>
         )}
         {message && <p className="sync-error" role="alert">{message}</p>}
+        {/* Still here after disconnecting: they hold lines that are in no file on this device. */}
+        {state.conflicts.length > 0 && <Conflicts conflicts={state.conflicts} run={run} />}
       </div>
     )
   }
@@ -238,19 +261,7 @@ export function SyncSettings() {
           if (window.confirm('Stop syncing? Your files stay where they are, here and in the ' + (drive ? 'drive.' : 'repository.'))) run(() => window.verdandi.sync.disconnect())
         }}>Disconnect</button>
       </div>
-      <h3 className="sync-heading">
-        Edited on both devices
-        {state.conflicts.length > 1 && <button type="button" className="sync-dismiss-all" onClick={() => run(() => window.verdandi.sync.dismiss(null))}>Dismiss all</button>}
-      </h3>
-      {state.conflicts.length === 0 ? (
-        <p className="lexical-hint">Nothing to review. When both devices change the same lines before syncing, this device’s lines stay in the file and the other device’s are listed here, to copy back in if you want them.</p>
-      ) : (
-        <ul className="sync-conflicts">
-          {state.conflicts.map((conflict) => (
-            <ConflictRow key={conflict.id} conflict={conflict} onDismiss={() => run(() => window.verdandi.sync.dismiss(conflict.id))} />
-          ))}
-        </ul>
-      )}
+      <Conflicts conflicts={state.conflicts} run={run} />
     </div>
   )
 }
