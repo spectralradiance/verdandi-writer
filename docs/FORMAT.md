@@ -332,7 +332,7 @@ Inline notes (comments in brackets, `%% … %%`, callouts) can become [comments]
 
 ### Documents from an earlier Verdandi
 
-Folder documents (a document note with a file per section) convert by themselves when Verdandi opens them. The earlier files are kept in `.verdandi/converted/` inside the folder. One-file documents with `::: notes` blocks become document folders when opened, with Undo. There is no need to convert either by hand.
+Folder documents (a document note with a file per section) convert by themselves when Verdandi opens them. The document note has to hold nothing but the embeds, and at least one embedded file an `id`; any other document that embeds a note is left as it is. The earlier files are kept in `.verdandi/converted/` inside the folder. One-file documents with `::: notes` blocks become document folders when opened, with Undo. There is no need to convert either by hand.
 
 ## Checklist
 

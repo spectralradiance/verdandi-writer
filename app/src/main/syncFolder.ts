@@ -29,6 +29,9 @@ export interface FolderFilesOptions {
  * Reads every synced file under `root` (paths relative to it, with `/`), and writes what sync
  * pulled. A file that changed on disk after `read` (a save in Verdandi, an edit in Obsidian or
  * Drive) makes `apply` write nothing and throw LocalChangedError, so the next sync merges it.
+ *
+ * A folder that can't be listed (a drive that isn't mounted, say) makes `read` throw: sync would
+ * take the files missing from it for deleted ones, and delete them everywhere.
  */
 export function folderFiles(root: string, options: FolderFilesOptions = {}): LocalFiles {
   let seen = new Map<string, string>()
@@ -44,7 +47,9 @@ export function folderFiles(root: string, options: FolderFilesOptions = {}): Loc
     async read() {
       const files = new Map<string, string>()
       async function walk(directory: string, prefix: string): Promise<void> {
-        const entries = await readdir(directory, { withFileTypes: true }).catch(() => [])
+        const entries = await readdir(directory, { withFileTypes: true }).catch((cause: unknown) => {
+          throw new Error(`${directory} can’t be read, so nothing was synced. Check that it is there and its drive is connected.`, { cause })
+        })
         for (const entry of entries) {
           const relative = prefix ? `${prefix}/${entry.name}` : entry.name
           if (entry.isDirectory()) {

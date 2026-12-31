@@ -242,12 +242,25 @@ export async function convertLegacyFolder(folder: string): Promise<void> {
   }
 }
 
-/** Whether a document folder is in the earlier format: its note embeds section files that are in the folder. */
+/**
+ * Whether a document folder is in the earlier format: its note is a list of embeds and nothing
+ * else, and at least one is a section file, which has an id, in the folder. Converting keeps
+ * only the embedded files' text, so a document that embeds a note among its own text, or that
+ * embeds an ordinary note, must never be taken for one.
+ */
 export async function isLegacyFolder(folder: string): Promise<boolean> {
   const note = await documentNoteOf(folder)
   if (!note) return false
-  const targets = parseDocumentNote((await readTextDocument(note)).text).sections
-  if (targets.length === 0) return false
-  const names = new Set((await readdir(folder)).map((name) => name.toLowerCase()))
-  return targets.some((target) => names.has(`${target}.md`.toLowerCase()))
+  const parsed = parseDocumentNote((await readTextDocument(note)).text)
+  const written = parsed.body.split('\n').filter((line) => line.trim() !== '').length
+  if (parsed.sections.length === 0 || written !== parsed.sections.length) return false
+  const names = new Map((await readdir(folder)).map((name) => [name.toLowerCase(), name]))
+  const layers = parsed.layers.map((layer) => layer.name)
+  for (const target of parsed.sections) {
+    const name = names.get(`${target}.md`.toLowerCase())
+    if (!name) continue
+    const file = await readTextDocument(path.join(folder, name)).catch(() => null)
+    if (file && parseSectionFile(file.text, layers).id) return true
+  }
+  return false
 }
