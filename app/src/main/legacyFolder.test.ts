@@ -23,6 +23,33 @@ async function legacy() {
   return folder
 }
 
+/** A document as it is now, `Novel`, with a note `Scene` in its folder. */
+async function withScene(body: string, scene = 'A scene.\n') {
+  const folder = path.join(await mkdtemp(path.join(tmpdir(), 'verdandi-legacy-')), 'Novel')
+  await mkdir(folder)
+  const main = `---\nverdandi: document\nlayers: [notes]\n---\n${body}`
+  await writeFile(path.join(folder, 'Novel.md'), main)
+  await writeFile(path.join(folder, 'Scene.md'), scene)
+  return { folder, main }
+}
+
+describe('a document that embeds a note', () => {
+  it.each([
+    ['among its text', '\n## One\n\nMy long chapter.\n\n![[Scene]]\n\nMore of it.\n', undefined],
+    ['under an empty heading', '\n## One\n\n![[Scene]]\n', undefined],
+    ['with nothing else in it yet', '\n![[Scene]]\n', undefined],
+    ['among its text, when the note has an id', '\n## One\n\nMy long chapter.\n\n![[Scene]]\n', '---\nid: a1\n---\nA scene.\n'],
+  ])('is not taken for the earlier format: %s', async (_name, body, scene) => {
+    const { folder, main } = await withScene(body, scene)
+    expect(await isLegacyFolder(folder)).toBe(false)
+    const document = await readDocument(folder, false, true)
+    expect(document.converted).toBeUndefined()
+    expect(document.text).toContain('![[Scene]]')
+    expect(await readFile(path.join(folder, 'Novel.md'), 'utf8')).toBe(main)
+    expect((await readdir(folder)).toSorted()).toEqual(['Novel.md', 'Scene.md'])
+  })
+})
+
 describe('a document folder in the earlier format', () => {
   it('is read as it is for search and stats, without converting it', async () => {
     const folder = await legacy()
