@@ -106,6 +106,8 @@ export interface SyncStore {
 export class LocalChangedError extends Error {}
 
 const MAX_CONFLICTS = 100
+const NOTHING_HERE =
+  'None of the synced files are on this device any more, so nothing was synced or deleted. Put them back, or disconnect and connect again to download them.'
 const CHANGE_DELAY_MS = 5000
 const RETRY_DELAY_MS = 2000
 
@@ -289,7 +291,15 @@ export class SyncController {
         branch: saved.branch,
         base: saved.base,
         include: isSyncedPath,
-        local: this.options.local,
+        local: {
+          read: async () => {
+            const files = await this.options.local.read()
+            // Far likelier a folder that isn't there than every document deleted at once.
+            if (files.size === 0 && Object.keys(saved.base.files).length > 0) throw new Error(NOTHING_HERE)
+            return files
+          },
+          apply: (changes) => this.options.local.apply(changes),
+        },
         message: `Sync from Verdandi (${this.options.device})`,
         merge: ({ path, base, ours, theirs }) => {
           const out = mergeText(base, ours, theirs)

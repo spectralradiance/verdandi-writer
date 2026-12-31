@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -21,6 +21,17 @@ vi.mock('@norn-apps/git-sync', async (importOriginal) => {
       info: { host: 'github', name: 'me/writing', webUrl: 'https://github.com/me/writing', defaultBranch: 'main', canPush: true, isPrivate: true },
     }),
   }
+})
+
+/** Folders that fail to list, as on a drive that dropped out partway. */
+const unlistable = new Set<string>()
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  const readdir = (async (target: string, ...rest: []) => {
+    if (unlistable.has(target)) throw Object.assign(new Error(`EIO: i/o error, scandir '${target}'`), { code: 'EIO' })
+    return actual.readdir(target, ...rest)
+  }) as typeof actual.readdir
+  return { ...actual, default: { ...actual, readdir }, readdir }
 })
 
 class MemoryStore implements SyncStore {
@@ -175,6 +186,48 @@ describe('SyncController with folders on disk', () => {
     await phone.controller.syncNow()
     expect(await phone.read('Doc/Doc - Old.md')).toBeNull()
     expect(await phone.read('Doc/Doc.md')).toBe(MAIN)
+  })
+
+  it('deletes nothing when the synced folder is missing, and carries on when it is back', async () => {
+    const desk = await device('desk')
+    await desk.write('Doc/Doc.md', MAIN)
+    await desk.controller.connect('url', 'token')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    // A drive that isn't mounted, say.
+    await rename(desk.root, `${desk.root} away`)
+    await desk.controller.syncNow()
+    expect(desk.controller.getSnapshot().status).toMatchObject({ state: 'error', needsReconnect: false })
+    expect(await remote.files()).toEqual({ 'Doc/Doc.md': MAIN })
+
+    await rename(`${desk.root} away`, desk.root)
+    await desk.controller.syncNow()
+    expect(desk.controller.getSnapshot().status.state).toBe('idle')
+    expect(await desk.read('Doc/Doc.md')).toBe(MAIN)
+  })
+
+  it('deletes nothing when the synced folder is there but empty', async () => {
+    const desk = await device('desk')
+    await desk.write('Doc/Doc.md', MAIN)
+    await desk.controller.connect('url', 'token')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    await rm(path.join(desk.root, 'Doc'), { recursive: true })
+    await desk.controller.syncNow()
+    expect(desk.controller.getSnapshot().status).toMatchObject({ state: 'error', needsReconnect: false })
+    expect(await remote.files()).toEqual({ 'Doc/Doc.md': MAIN })
+  })
+
+  it('stops when a folder inside can’t be listed, rather than taking its files for deleted', async () => {
+    const desk = await device('desk')
+    await desk.write('Doc/Doc.md', MAIN)
+    await desk.write('Other/Other.md', MAIN)
+    unlistable.add(path.join(desk.root, 'Doc'))
+    try {
+      await expect(folderFiles(desk.root).read()).rejects.toThrow(/Doc can’t be read/)
+    } finally {
+      unlistable.clear()
+    }
   })
 
   it('writes nothing when a file is saved while syncing, and tries again', async () => {
