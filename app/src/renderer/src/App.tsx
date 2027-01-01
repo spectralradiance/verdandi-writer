@@ -29,6 +29,7 @@ import { type ReadingSource, selectionSource } from './readingSources'
 import { NotesPanel } from './NotesPanel'
 import { SearchPanel } from './SearchPanel'
 import { ResizeHandle } from './ResizeHandle'
+import { FullScreen } from './FullScreen'
 import { SettingsDialog, type SettingsPage } from './SettingsDialog'
 import { installTextMenu } from './textMenu'
 import { JotDialog } from './JotDialog'
@@ -357,7 +358,7 @@ export function App() {
   const toggleFocus = useCallback(() => setFocusMode((value) => !value), [])
   const toggleReading = useCallback(() => setReadingMode((value) => !value), [])
   useEffect(() => writePref('readingMode', String(readingMode)), [readingMode])
-  /** In reading mode the title bar is put away; Alt or Escape brings it back until the next click elsewhere. */
+  /** In reading mode the title bar is put away; Alt or Escape brings it back until the next click elsewhere, and on the web and phones so does a tap. */
   const [barShown, setBarShown] = useState(false)
   const [barReading, setBarReading] = useState(readingMode)
   if (barReading !== readingMode) {
@@ -377,15 +378,22 @@ export function App() {
       altAlone = false
     }
     const onPointer = (event: PointerEvent) => {
-      if (!(event.target instanceof Element && event.target.closest('.titlebar'))) setBarShown(false)
+      if (!isWeb() && !(event.target instanceof Element && event.target.closest('.titlebar'))) setBarShown(false)
+    }
+    // A tap on the text, and not one that scrolls, selects or presses something.
+    const onTap = (event: MouseEvent) => {
+      if (!isWeb() || !(event.target instanceof Element) || window.getSelection()?.toString()) return
+      if (!event.target.closest('.titlebar, a, button, input, textarea, select, label, summary, [role="dialog"], [role="menu"]')) setBarShown((shown) => !shown)
     }
     window.addEventListener('keydown', onDown, true)
     window.addEventListener('keyup', onUp, true)
     window.addEventListener('pointerdown', onPointer, true)
+    window.addEventListener('click', onTap, true)
     return () => {
       window.removeEventListener('keydown', onDown, true)
       window.removeEventListener('keyup', onUp, true)
       window.removeEventListener('pointerdown', onPointer, true)
+      window.removeEventListener('click', onTap, true)
     }
   }, [readingMode])
   // Live preview, focus mode and reading mode are switches in the View menu: it shows them ticked.
@@ -771,7 +779,7 @@ export function App() {
   return (
     <ChromeSlotsProvider value={chromeSlots}>
     <div
-      className={`shell${bare ? ' shell-focus' : ''}${readingMode ? ' shell-reading' : ''}${phone ? ' shell-phone' : ''}${phone && phoneFiles ? ' shell-phone-files' : ''}`}
+      className={`shell${bare ? ' shell-focus' : ''}${readingMode ? ' shell-reading' : ''}${web ? ' shell-web' : ''}${phone ? ' shell-phone' : ''}${phone && phoneFiles ? ' shell-phone-files' : ''}`}
       style={bare || phone ? undefined : {
         '--left-pane': `${leftOpen ? leftWidth : RAIL_WIDTH}px`,
         '--right-pane': `${web ? 0 : shownDrawer ? rightWidth : RAIL_WIDTH}px`,
@@ -779,13 +787,14 @@ export function App() {
       } as CSSProperties}
     >
       <TitleBar folderSlot={slotRefs.folder} actionsSlot={slotRefs.actions} panes={paneToggles}
-        tucked={tucked && !web}
+        tucked={tucked}
         appMenu={web ? [
           { label: 'Sync now', onClick: () => void window.verdandi.sync.now() },
           { label: 'Sync settings…', onClick: () => setSettingsPage('sync') },
           'separator',
           { label: 'Settings…', onClick: () => setSettingsPage('appearance') },
         ] : undefined} />
+      {readingMode && <FullScreen onLeft={() => setBarShown(true)} />}
       {phone && phoneFiles && !bare && <div className="phone-backdrop" onClick={() => setPhoneFiles(false)} aria-hidden="true" />}
       {!bare && (
         <WorkspaceTree

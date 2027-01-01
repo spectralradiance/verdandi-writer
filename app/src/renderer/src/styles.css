@@ -5303,7 +5303,7 @@ div.session-wide {
 
 /* Reading mode: the text alone. The title bar is put away, an empty strip the color of the
    page that still drags the window (Alt or Escape brings its menus and buttons back); the
-   status bar and the document's name over its column are gone. */
+   status bar and the document's name over its column are gone. It fills the screen where it can. */
 .shell-reading {
   grid-template-rows: auto minmax(0, 1fr) 0;
 }
@@ -5323,6 +5323,27 @@ div.session-wide {
 
 .section-grid-reading .section-main-head {
   display: none;
+}
+
+/* With no window to drag (on a full screen, a phone or a tablet) the strip goes too, and the bar
+   lies over the text when it's brought back. */
+:is(:root:fullscreen .shell-reading, .shell-web.shell-reading) {
+  grid-template-rows: minmax(0, 1fr);
+  grid-auto-rows: 0;
+}
+
+:is(:root:fullscreen .shell-reading, .shell-web.shell-reading) > .titlebar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 16;
+}
+
+:is(:root:fullscreen .shell-reading, .shell-web.shell-reading) > .titlebar-tucked {
+  visibility: hidden;
+}
+
+.shell-web.shell-reading > .stage {
+  padding-top: env(safe-area-inset-top);
 }
 
 /* Ask my notes (NotesPanel.tsx) */
