@@ -45,6 +45,22 @@ const AHEAD = 3
 /** The utterance with its Greek and the like spelled as a voice can say them. */
 const sayable = (utterance: Utterance<Voice>, text = utterance.text): Utterance<Voice> => ({ ...utterance, text: pronounceable(text) })
 
+/** Says one thing in its voice, apart from the Speaker and its pieces: the AI's spoken replies. Both use the same voices, so only one speaks at a time. */
+export const replyEngine: SpeechEngine<Voice> = {
+  speak(utterance, on) {
+    if (isKokoro(utterance.voice)) kokoro.speak(sayable(utterance) as Utterance<KokoroVoice>, on)
+    else if (webSpeechEngine()) webSpeechEngine()?.speak(sayable(utterance) as Utterance<SpeechSynthesisVoice>, on)
+    else on.error('no-voice')
+  },
+  cancel() {
+    kokoro.cancel()
+    webSpeechEngine()?.cancel()
+  },
+  prepare(utterance) {
+    if (isKokoro(utterance.voice)) kokoro.prepare?.(sayable(utterance) as Utterance<KokoroVoice>)
+  },
+}
+
 /** The pause after a piece that asks for one, while it lasts. */
 let pausing: ReturnType<typeof setTimeout> | undefined
 

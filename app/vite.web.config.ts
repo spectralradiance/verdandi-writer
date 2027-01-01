@@ -97,6 +97,8 @@ export default defineConfig({
     'process.platform': JSON.stringify('linux'),
   },
   worker: { format: 'es' },
+  // Found only once a speech worker starts, they would make the dev server reload the page then.
+  optimizeDeps: { include: ['@huggingface/transformers', '@norn-apps/speech-kokoro'] },
   build: {
     outDir: fileURLToPath(new URL('./dist-web', import.meta.url)),
     emptyOutDir: true,

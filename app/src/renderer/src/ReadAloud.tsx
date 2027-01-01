@@ -1,13 +1,14 @@
 import { Pause, Play, SkipBack, SkipForward, X } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
-import { loadVoices, pickVoice, speechSupported, voicesFor } from '@norn-apps/speech'
+import { pickVoice, speechSupported, voicesFor } from '@norn-apps/speech'
 import { KOKORO_VOICES, type KokoroStatus } from '@norn-apps/speech-kokoro'
 
 import { readPref, writePref } from './prefs'
 import { ContextMenu } from './menu'
 import { pointSource, READ_ROOT, type ReadingSource } from './readingSources'
 import { isKokoro, kokoro, kokoroStatusStore, speaker, type Voice } from './speaker'
+import { findVoice, useComputerVoices, VoiceSelect } from './VoiceSelect'
 
 const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2]
 
@@ -24,23 +25,13 @@ interface ReadAloudProps {
  */
 export function ReadAloud({ source, onClose }: ReadAloudProps) {
   const state = useSyncExternalStore(speaker.subscribe, speaker.getSnapshot)
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
+  const voices = useComputerVoices()
   const [voiceUri, setVoiceUri] = useState(() => readPref('speechVoice'))
   const [rate, setRate] = useState(() => Number(readPref('speechRate')) || 1)
   const [finished, setFinished] = useState(false)
   const kokoroStatus = useSyncExternalStore(kokoroStatusStore.subscribe, kokoroStatusStore.getSnapshot)
   // A Kokoro voice only when chosen: the first use downloads its model.
-  const chosenKokoro = KOKORO_VOICES.find((item) => item.voiceURI === voiceUri) ?? null
-  const voice: Voice | null = chosenKokoro ?? pickVoice(voices, { preferred: voiceUri })
-
-  useEffect(() => {
-    void loadVoices().then(setVoices)
-    // Windows can list its voices late, or add some while the app is open.
-    if (!speechSupported()) return
-    const refresh = () => setVoices(speechSynthesis.getVoices())
-    speechSynthesis.addEventListener('voiceschanged', refresh)
-    return () => speechSynthesis.removeEventListener('voiceschanged', refresh)
-  }, [])
+  const voice: Voice | null = findVoice(voices, voiceUri) ?? pickVoice(voices, { preferred: voiceUri })
 
   useEffect(() => {
     speaker.configure({ voice, rate })
@@ -89,11 +80,9 @@ export function ReadAloud({ source, onClose }: ReadAloudProps) {
   const chooseVoice = (uri: string) => {
     setVoiceUri(uri)
     writePref('speechVoice', uri)
-    const next: Voice | null = KOKORO_VOICES.find((item) => item.voiceURI === uri) ?? voices.find((item) => item.voiceURI === uri) ?? null
-    speaker.configure({ voice: next }, { restart: true })
+    speaker.configure({ voice: findVoice(voices, uri) }, { restart: true })
   }
 
-  const computerVoices = voicesFor(voices)
   const kokoroVoices = voicesFor([...KOKORO_VOICES])
 
   return (
@@ -116,19 +105,7 @@ export function ReadAloud({ source, onClose }: ReadAloudProps) {
           <select value={rate} onChange={(event) => chooseRate(Number(event.target.value))} aria-label="Speed">
             {RATES.map((value) => <option key={value} value={value}>{value}×</option>)}
           </select>
-          <select className="read-aloud-voice" value={voice?.voiceURI ?? ''} onChange={(event) => chooseVoice(event.target.value)} aria-label="Voice"
-            title="Kokoro voices are made on this computer, on the graphics card where it can; the first one downloads a voice model once">
-            {computerVoices.length > 0 && (
-              <optgroup label="This computer’s voices">
-                {computerVoices.map((item) => <option key={item.voiceURI} value={item.voiceURI}>{item.name}</option>)}
-              </optgroup>
-            )}
-            {kokoroVoices.length > 0 && (
-              <optgroup label="Kokoro (neural, made on this computer)">
-                {kokoroVoices.map((item) => <option key={item.voiceURI} value={item.voiceURI}>{item.name}</option>)}
-              </optgroup>
-            )}
-          </select>
+          <VoiceSelect voices={voices} value={voice?.voiceURI ?? ''} onChange={chooseVoice} />
           {isKokoro(voice) && <KokoroState status={kokoroStatus} />}
           {state.error && <span className="status-error">{state.error}</span>}
         </>

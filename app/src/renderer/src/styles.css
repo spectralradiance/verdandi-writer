@@ -5088,6 +5088,66 @@ div.session-wide {
   white-space: nowrap;
 }
 
+/* AI chat: what the microphone is doing, over the message box while it is on */
+.voice-bar {
+  display: grid;
+  gap: 2px;
+  padding: 4px 4px 4px 10px;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-radius: 6px;
+}
+
+.voice-bar-line {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.voice-phase {
+  flex: 1;
+  min-width: 0;
+}
+
+.voice-note {
+  font-size: 11px;
+}
+
+.voice-note:not(.status-error) {
+  color: var(--muted);
+}
+
+.voice-bar .read-aloud-voice {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 110px;
+  padding: 1px 2px;
+  font: inherit;
+  color: var(--text);
+  text-overflow: ellipsis;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+/* A dot with a ring that grows with the voice. */
+.voice-meter {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  background: var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 calc(var(--level, 0) * 6px) color-mix(in srgb, var(--accent) 35%, transparent);
+  transition: box-shadow 80ms linear;
+}
+
+.voice-meter.voice-starting,
+.voice-meter.voice-writing,
+.voice-meter.voice-thinking {
+  opacity: 0.5;
+}
+
 /* AI chat: the line over the message box (History, title, New chat) and the saved-chats list */
 .ai-chat-bar {
   display: flex;

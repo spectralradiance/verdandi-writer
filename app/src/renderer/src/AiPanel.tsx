@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useEffectEvent, useRef, useStat
 
 import type { AiEvent, AiProfile, AiSettingsState, AiTask } from '../../shared/ai'
 import { chatTitle } from '../../shared/chat'
+import { insertDictation } from '../../shared/heard'
 import { samePath } from '../../shared/paths'
 import type { SidecarStatus } from '../../shared/ipc'
 import { describeMetrics, measureText, type TextMetrics } from '../../shared/readability'
@@ -18,7 +19,10 @@ import { chatStore } from './chatStore'
 import { ChatHistoryList, documentName } from './ChatHistoryList'
 import { readPref, writePref } from './prefs'
 import { errorMessage } from './target'
-import { ArrowLeft, Bot, History, Settings, SquarePen } from 'lucide-react'
+import { SPOKEN_NOTE, voiceChat } from './voice'
+import type { VoiceMode } from './voice/voiceChat'
+import { VoiceBar } from './VoiceBar'
+import { ArrowLeft, AudioLines, Bot, History, Mic, Settings, SquarePen } from 'lucide-react'
 
 export interface SectionMaterial {
   document: string
@@ -440,15 +444,43 @@ function AiChat({ workspace, profiles, configured, serverButton, onReadAloud, re
     log.current?.scrollTo({ top: log.current.scrollHeight })
   }, [chat.turns])
 
-  const send = () => {
-    const message = draft.trim()
-    if (!message || busy || !hasModel) return
+  /** Sends a message, typed or spoken; false if it can't be sent now. */
+  const sendMessage = (message: string, spoken: boolean): boolean => {
+    if (!message || chatStore.snapshot().busy || !hasModel) return false
     const active = workspace.readActive()
     const attached = attach ? chatAttachment(active, scope, workspace.focus?.label ?? null) : null
-    const variables = { document: active?.document ?? '', section: active?.section ? `Section: ${active.section}` : '', context: attached?.context ?? '' }
-    setDraft('')
+    const variables = { document: active?.document ?? '', section: active?.section ? `Section: ${active.section}` : '', context: [attached?.context, spoken && SPOKEN_NOTE].filter(Boolean).join('\n\n') }
+    setShowHistory(false)
     void chatStore.send(message, variables, { contextLabel: attached?.sentLabel, agent: agent ? workspace.agent : null })
+    return true
   }
+
+  const send = () => {
+    if (sendMessage(draft.trim(), false)) setDraft('')
+  }
+
+  /** Puts dictated words where the cursor is in the message box. */
+  const dictate = (words: string): boolean => {
+    const box = composer.current
+    const next = insertDictation(draft, box?.selectionStart ?? draft.length, box?.selectionEnd ?? draft.length, words)
+    setDraft(next.text)
+    // The cursor goes after them, once the box holds them.
+    requestAnimationFrame(() => composer.current?.setSelectionRange(next.caret, next.caret))
+    return true
+  }
+
+  const voiceMode = useSyncExternalStore(voiceChat.subscribe, voiceChat.snapshot).mode
+  // The microphone stays on across renders, and uses what is attached and written by then.
+  const take = useRef({ talk: (text: string) => sendMessage(text, true), dictate })
+  useEffect(() => {
+    take.current = { talk: (text) => sendMessage(text, true), dictate }
+  })
+  const toggleVoice = (mode: VoiceMode) => {
+    if (voiceMode === mode) voiceChat.finish()
+    else void voiceChat.start(mode, (text) => take.current[mode](text))
+  }
+  // Never on out of sight.
+  useEffect(() => () => voiceChat.stop(), [])
 
   return (
     <div className="ai-chat">
@@ -489,7 +521,12 @@ function AiChat({ workspace, profiles, configured, serverButton, onReadAloud, re
         ))}
       </div>
       </ReadAloudMenu>
-      <form className="ai-chat-composer" onSubmit={(event) => { event.preventDefault(); send() }}>
+      <form className="ai-chat-composer" onSubmit={(event) => { event.preventDefault(); send() }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || !voiceMode) return
+          event.stopPropagation()
+          voiceChat.finish()
+        }}>
         <div className="ai-chat-bar">
           <button type="button" className="icon-button" aria-expanded={showHistory} onClick={() => setShowHistory((shown) => !shown)}
             aria-label={showHistory ? 'Back to the chat' : 'Chat history'}
@@ -502,6 +539,7 @@ function AiChat({ workspace, profiles, configured, serverButton, onReadAloud, re
             <SquarePen size={15} aria-hidden="true" />
           </button>
         </div>
+        <VoiceBar />
         <textarea
           ref={composer}
           value={draft}
@@ -530,6 +568,15 @@ function AiChat({ workspace, profiles, configured, serverButton, onReadAloud, re
             <button type="button" className="icon-button ai-chat-option" aria-pressed={agent} aria-label="Agent" onClick={() => setAgent(!agent)}
               title={`Agent ${agent ? 'on' : 'off'}: lets the model read open files, search the workspace and suggest edits (needs a model that can use tools)`}>
               <Bot size={16} aria-hidden="true" />
+            </button>
+            <button type="button" className="icon-button ai-chat-option" aria-pressed={voiceMode === 'dictate'} aria-label="Dictate" onClick={() => toggleVoice('dictate')}
+              title={voiceMode === 'dictate' ? 'Stop dictating' : 'Dictate: what you say goes in the message box. It is written down on this computer'}>
+              <Mic size={16} aria-hidden="true" />
+            </button>
+            <button type="button" className="icon-button ai-chat-option" aria-pressed={voiceMode === 'talk'} aria-label="Talk" onClick={() => toggleVoice('talk')}
+              disabled={!hasModel && voiceMode !== 'talk'}
+              title={voiceMode === 'talk' ? 'Stop talking' : hasModel ? 'Talk: say something, and the reply is spoken. Your voice stays on this computer; the words go to the chat’s model' : 'Choose a model for this chat first'}>
+              <AudioLines size={16} aria-hidden="true" />
             </button>
             {serverButton}
           </div>

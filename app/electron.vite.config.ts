@@ -13,5 +13,7 @@ export default defineConfig({
     plugins: [react(), tailwindcss(), kokoroAssets()],
     // The voices' worker loads part of its runtime on demand, which needs module workers.
     worker: { format: 'es' },
+    // Found only once a speech worker starts, they would make the dev server reload the page then.
+    optimizeDeps: { include: ['@huggingface/transformers', '@norn-apps/speech-kokoro'] },
   },
 })
