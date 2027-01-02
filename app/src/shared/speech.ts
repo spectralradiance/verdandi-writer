@@ -3,9 +3,8 @@
 // being spoken can be highlighted there. The sentence splitting is shared with Urdr
 // Reader, in @norn-apps/speech; Markdown's own marks are left unsaid.
 
+import { tablesIn } from '@norn-apps/markdown-editor/tables'
 import { sentenceRanges } from '@norn-apps/speech'
-
-import { tablesIn } from './tables'
 
 /** The quiet after a table's cell, and after the last one in its row, in milliseconds at normal speed. */
 export const CELL_PAUSE = 300

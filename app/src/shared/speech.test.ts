@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { CELL_PAUSE, ROW_PAUSE, speakableText, speechSegments } from './speech'
-import { tablesIn } from './tables'
+import { tablesIn } from '@norn-apps/markdown-editor/tables'
 
 describe('speakableText', () => {
   it('blanks Markdown marks but keeps the length', () => {

@@ -4,11 +4,11 @@ import { languages } from '@codemirror/language-data'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
 import { Annotation, type ChangeSet, Compartment, EditorSelection, EditorState, Prec, Transaction } from '@codemirror/state'
 import { drawSelection, dropCursor, EditorView, type KeyBinding, keymap, placeholder as placeholderText } from '@codemirror/view'
+import { minimalChange, toggleWrap } from '@norn-apps/markdown-editor'
 import { type Ref, useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 
 import { isSingleWord, matchCase, sentenceAround, wordAt } from '../../../shared/text'
 import { commentMarks } from '../../../shared/comments'
-import { toggleWrap } from './commands'
 import { commentHighlights, commentRange, hideCommentMarks } from './comments'
 import { markSpeech, markSpokenWord, speechExtension } from './speechMark'
 import { findExtension, type FindQuery, type FindResult, findStep, replaceEvery, replaceStep, setFindQuery } from './find'
@@ -23,16 +23,6 @@ const NO_MATCHES: FindResult = { total: 0, current: 0, invalid: false }
 
 /** Marks text set from outside (another view of the same file), which is not an edit to report or undo. */
 const syncAnnotation = Annotation.define<boolean>()
-
-/** The smallest change that turns `current` into `text`. */
-function minimalChange(current: string, text: string): { from: number; to: number; insert: string } {
-  let start = 0
-  while (start < current.length && start < text.length && current[start] === text[start]) start += 1
-  let end = 0
-  while (end < current.length - start && end < text.length - start
-    && current[current.length - 1 - end] === text[text.length - 1 - end]) end += 1
-  return { from: start, to: current.length - end, insert: text.slice(start, text.length - end) }
-}
 
 export interface MarkdownEditorHandle {
   getText(): string

@@ -1,11 +1,12 @@
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { ensureSyntaxTree } from '@codemirror/language'
 import { EditorState } from '@codemirror/state'
+import { buildLiveDecorations } from '@norn-apps/markdown-editor'
 import { describe, expect, it } from 'vitest'
 
 import { localFileUrl } from '../../../shared/paths'
 import { addToGallery, galleryImages, moveInGallery, removeFromGallery } from './gallery'
-import { buildLiveDecorations, documentPath, imageFolder, wikiImageSources } from './livePreview'
+import { documentImages, documentPath, imageFolder, wikiImageSources } from './livePreview'
 
 const GALLERY = ['![[map.png]]', 'The coast, early.', '![[shore.jpg|The shore]] ![Gulls](birds/gulls.webp)', '```', '![[code.png]]', '```', '![[sketch.png|300]]'].join('\n')
 
@@ -63,7 +64,7 @@ describe('image embeds in the live preview', () => {
   it('shows an embed as an image, outside code and away from the cursor', () => {
     const doc = 'A map: ![[map.png|The map]]\n\n`![[inline.png]]`\n\n![[note]]'
     const state = EditorState.create({
-      doc, extensions: [markdown({ base: markdownLanguage }), documentPath.of(folder), imageFolder.of(folder)],
+      doc, extensions: [markdown({ base: markdownLanguage }), documentPath.of(folder), imageFolder.of(folder), documentImages],
     })
     ensureSyntaxTree(state, doc.length, 5000)
     const widgets: { text: string; src: string; alt: string; fallbacks: readonly string[] }[] = []

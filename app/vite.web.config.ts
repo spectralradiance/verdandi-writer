@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url'
 
+import { oneCopy } from '@norn-apps/markdown-editor/vite'
 import { kokoroAssets } from '@norn-apps/speech-kokoro/vite'
 import { keepSpeaking } from '@norn-apps/speech-listen/vite'
 import tailwindcss from '@tailwindcss/vite'
@@ -88,7 +89,7 @@ export default defineConfig({
   ],
   resolve: {
     // The packages from norns-kit would otherwise bring their own.
-    dedupe: ['@huggingface/transformers', '@norn-apps/speech-kokoro'],
+    dedupe: ['@huggingface/transformers', '@norn-apps/speech-kokoro', ...oneCopy],
     alias: [
       { find: /^node:fs\/promises$/, replacement: web('fs.ts') },
       { find: /^node:fs$/, replacement: web('fs.ts') },

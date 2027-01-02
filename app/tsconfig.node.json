@@ -9,6 +9,7 @@
 
     /* Bundler mode */
     "moduleResolution": "bundler",
+    "paths": { "@codemirror/*": ["./node_modules/@codemirror/*"], "@lezer/*": ["./node_modules/@lezer/*"] },
     "verbatimModuleSyntax": true,
     "moduleDetection": "force",
     "noEmit": true,
