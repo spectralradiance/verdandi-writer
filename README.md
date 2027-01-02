@@ -189,7 +189,7 @@ Each request gets a context window sized to it (at least 8K tokens, at most what
 
 Every run is logged (task, model, token usage, input hash, output) to `%APPDATA%\Verdandi Writer\ai-history\<month>.jsonl`.
 
-What the AI did also goes, a line each, in the history all the Norn apps share, in `Documents\Norns\AI history`: answers in the chat and the tools they used, drafts, feedback and suggestions, with the model and the tokens used. It has the start of what you asked, but not what was written. Fylgja's **AI history** page shows it. Ask my notes is in neither.
+What the AI did also goes, a line each, in the history all the Norn apps share, in `Documents\Norns\AI history`: answers in the chat and the tools they used, drafts, feedback and suggestions, with the model and the tokens used. It has the start of what you asked, but not what was written. Valkyrie's **AI history** page shows it. Ask my notes is in neither.
 
 ## Finding, exporting and tracking
 
