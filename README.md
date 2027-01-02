@@ -26,6 +26,8 @@ The AI panel's icon with a dot shows whether the AI is on. Click it (or open **S
 
 API keys are set in the app under **AI → ⚙ AI settings → Keys** (stored encrypted). Keys already in the environment the app starts from (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`) also work; keys saved in the app take precedence.
 
+**Gjallarhorn**, which keeps the Norn apps up to date, can look things up in your workspace folders for its chat, whether Verdandi is open or not. It only reads, and leaves out documents that seem to have a password or key in them.
+
 ## Samples
 
 `samples/` is an example workspace (its *Start here* note describes it):

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { launchCandidates, planLaunch } from './launchPaths'
+import { launchCandidates, planLaunch, shownDocument } from './launchPaths'
 
 let dir: string
 beforeEach(async () => {
@@ -40,5 +40,20 @@ describe('planLaunch', () => {
     await writeFile(path.join(dir, 'note.md'), 'A note.')
     expect(await planLaunch([], [path.join(doc, 'Doc.md')], isDocument)).toEqual({ roots: [doc], open: doc })
     expect(await planLaunch([dir], [path.join(dir, 'note.md')], isDocument)).toEqual({ roots: [dir], open: path.join(dir, 'note.md') })
+  })
+})
+
+describe('shownDocument', () => {
+  it('shows what is in the workspace, and nothing else', async () => {
+    const shelf = path.join(dir, 'Shelf')
+    await mkdir(shelf)
+    await Promise.all([writeFile(path.join(shelf, 'in.md'), 'In.'), writeFile(path.join(dir, 'out.md'), 'Out.')])
+    const show = (file: string) => shownDocument(['Verdandi.exe', `--show=${file}`], [shelf])
+    expect(await show(path.join(shelf, 'in.md'))).toBe(path.join(shelf, 'in.md'))
+    expect(await show(path.join(dir, 'out.md'))).toBeNull()
+    expect(await show(`${shelf}${path.sep}..${path.sep}out.md`)).toBeNull()
+    expect(await show(path.join(shelf, 'gone.md'))).toBeNull()
+    expect(await show('in.md')).toBeNull()
+    expect(await shownDocument(['Verdandi.exe'], [shelf])).toBeNull()
   })
 })

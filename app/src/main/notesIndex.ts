@@ -108,6 +108,12 @@ export class NotesIndex {
     return { files, skipped: skipped.map((file) => ({ ...file, sensitive: file.sensitive === 1 })) }
   }
 
+  /** Every file with its passages here, and every one left out because of what it seems to hold. */
+  listed(): { files: string[]; leftOut: string[] } {
+    const paths = (where: string) => (this.db.prepare(`SELECT path FROM files WHERE ${where} ORDER BY path`).all() as { path: string }[]).map((file) => file.path)
+    return { files: paths('skipped IS NULL'), leftOut: paths('skipped IS NOT NULL AND sensitive = 1') }
+  }
+
   /** Brings the index in line with the folders: only new and changed files are read, and what is gone is dropped. */
   sync(folders: string[], allowed: string[], onProgress?: () => void): Promise<void> {
     this.syncing = this.syncing.catch(() => {}).then(() => this.runSync(folders, new Set(allowed), onProgress))

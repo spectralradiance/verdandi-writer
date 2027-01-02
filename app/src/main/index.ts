@@ -50,7 +50,7 @@ import { StyleHistory } from './styleHistory'
 import { DesktopSync, tokenHelpFor } from './syncService'
 import { WorkspaceWatcher } from './watcher'
 import { buildAppMenu } from './appMenu'
-import { launchCandidates, planLaunch } from './launchPaths'
+import { launchCandidates, planLaunch, shownDocument } from './launchPaths'
 import { addRoot, removeRoot, samePath } from './workspaceRoots'
 import {
   createFolder, moveEntry, readFolder, renameFile, renameFolder, restoreFile, trashFile, type TrashedFile, validateName,
@@ -378,7 +378,7 @@ async function applyLaunch(argv: readonly string[]): Promise<string | null> {
     settings.update({ workspaceRoots: plan.roots })
     rootsChanged()
   }
-  return plan.open
+  return plan.open ?? shownDocument(argv, plan.roots)
 }
 
 /** A CSS color the page sent for the window buttons: `#rgb`…`#rrggbbaa`, or `rgb()`/`rgba()`. */
@@ -1002,6 +1002,9 @@ app.on('second-instance', (_event, argv) => {
   if (!mainWindow) return
   // Started again with something to open: VERDANDI_OPEN belongs to the first start, so only the arguments count.
   void openPaths(launchCandidates(argv.slice(1), undefined, [process.execPath, app.getAppPath()]))
+  void shownDocument(argv, settings.get().workspaceRoots).then((open) => {
+    if (open) mainWindow?.webContents.send(IPC.workspaceChanged, { roots: settings.get().workspaceRoots, open })
+  })
   if (mainWindow.isMinimized()) mainWindow.restore()
   mainWindow.focus()
 })

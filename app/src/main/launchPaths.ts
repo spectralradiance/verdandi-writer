@@ -51,3 +51,17 @@ function isInside(file: string, folder: string): boolean {
   const relative = path.relative(folder, file)
   return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative)
 }
+
+const SHOW = '--show='
+
+/**
+ * The document another Norn app asks to have shown, with `--show=<path>`, such as one named in an
+ * answer in Gjallarhorn. Unlike what the user opens, it's shown only if it's in the workspace already.
+ */
+export async function shownDocument(argv: readonly string[], roots: readonly string[]): Promise<string | null> {
+  const wanted = argv.find((arg) => arg.startsWith(SHOW))?.slice(SHOW.length)
+  if (!wanted || !path.isAbsolute(wanted)) return null
+  const file = path.normalize(wanted)
+  if (!roots.some((root) => samePath(root, file, process.platform) || isInside(file, root))) return null
+  return stat(file).then(() => file, () => null)
+}

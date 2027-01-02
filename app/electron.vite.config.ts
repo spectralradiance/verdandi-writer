@@ -7,10 +7,10 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'electron-vite'
 
-// Entry points follow electron-vite defaults:
-// src/main/index.ts, src/preload/index.ts, src/renderer/index.html
+// Entry points follow electron-vite defaults, src/preload/index.ts and src/renderer/index.html,
+// but for src/main, which has the app itself and what an assistant elsewhere reads the workspace with.
 export default defineConfig({
-  main: {},
+  main: { build: { rolldownOptions: { input: { index: 'src/main/index.ts', assistant: 'src/main/assistant.ts' } } } },
   preload: {},
   renderer: {
     // kokoroAssets serves the files the local voices (Kokoro) run on from the app, not a CDN.
