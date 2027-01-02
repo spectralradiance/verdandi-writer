@@ -5,11 +5,12 @@
 
 import { type SpeechEngine, Speaker, type Utterance, webSpeechEngine } from '@norn-apps/speech'
 import { isKokoroVoice, KOKORO_ASSETS, kokoroEngine, type KokoroStatus, type KokoroVoice } from '@norn-apps/speech-kokoro'
-import KokoroWorker from '@norn-apps/speech-kokoro/worker?worker'
 
 import { pronounceable } from '../../shared/pronounce'
 import { wordPlaces } from '../../shared/spokenWords'
+import { isWeb } from './phone'
 import type { Piece } from './readingSources'
+import SpeakWorker from './voice/speakWorker?worker'
 
 /** A voice of either kind. */
 export type Voice = SpeechSynthesisVoice | KokoroVoice
@@ -28,7 +29,7 @@ export const kokoroStatusStore = {
 }
 
 export const kokoro = kokoroEngine({
-  createWorker: () => new KokoroWorker(),
+  createWorker: () => new SpeakWorker(isWeb() ? {} : { name: 'desktop' }),
   assets: new URL(KOKORO_ASSETS, document.baseURI).href,
   // Kokoro's own rate. Resampled to the usual 48 kHz, about one clip length in ten makes Chromium
   // report the clip's end after twice its length, and the next sentence waits for that.

@@ -6,13 +6,14 @@ import { dirname, extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { History } from '@norn-apps/ai-core/node'
+import { modelFiles, speechModels } from '@norn-apps/speech-listen/models'
 
 import { parseWordQuestion } from '../shared/wordQuestion'
 import { type AiConfig, type AiMessage, type AiRunRequest, type AiSettingsState, type AiUse, DEFAULT_OLLAMA_URL, normalizeAiConfig, SECRET_NAMES, type SecretName } from '../shared/ai'
 import type { SavedChat } from '../shared/chat'
 import {
   type DictionaryDownload, type DictionaryStatus, type ExportOptions, IPC, LOCAL_FILE_SCHEME, type LexiconEntry, type SpellingState, type TextMenuOptions,
-  TITLE_BAR_HEIGHT, type WorkspaceState, type WriteRequest,
+  MODELS_SCHEME, TITLE_BAR_HEIGHT, type WorkspaceState, type WriteRequest,
 } from '../shared/ipc'
 import { type FieldChange, type LayerChange, layerNamesOf } from '../shared/layers'
 import type { NotesMode, NotesState } from '../shared/notesAsk'
@@ -319,6 +320,7 @@ function requireDictionary(): Dictionary {
 
 protocol.registerSchemesAsPrivileged([
   { scheme: LOCAL_FILE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  { scheme: MODELS_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
 ])
 
 /** The server the page comes from while the app is being worked on. */
@@ -328,6 +330,19 @@ function registerAppPage(): void {
   if (devServerUrl) return
   protocol.handle('http', async (request) =>
     (await appPage(join(__dirname, '../renderer'), request.url)) ?? net.fetch(request, { bypassCustomProtocolHandlers: true }))
+}
+
+/**
+ * The speech models, from the folder the Norn apps on this computer share. One that isn't there yet
+ * is downloaded as it is handed over, so the page shows how far it is.
+ */
+function registerModels(): void {
+  const models = modelFiles(speechModels())
+  protocol.handle(MODELS_SCHEME, async (request) => {
+    const response = await models.respond(decodeURIComponent(new URL(request.url).pathname.slice(1)), { fetching: true })
+    response.headers.set('access-control-allow-origin', '*')
+    return response
+  })
 }
 
 function registerLocalFileProtocol(): void {
@@ -1011,6 +1026,7 @@ void app.whenReady().then(() => {
   nativeTheme.themeSource = settings.get().preferences.appearance.theme
   applySpelling(settings.get().preferences.spelling)
   registerLocalFileProtocol()
+  registerModels()
   registerAppPage()
   registerIpc()
   Menu.setApplicationMenu(buildAppMenu({

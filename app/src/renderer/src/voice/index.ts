@@ -1,12 +1,15 @@
 // The app's one voice conversation, with the real microphone, chat and voices.
 
-import { KOKORO_VOICES } from '@norn-apps/speech-kokoro'
+import { KOKORO_ASSETS, KOKORO_VOICES } from '@norn-apps/speech-kokoro'
+import { createEar } from '@norn-apps/speech-listen'
+import mic from '@norn-apps/speech-listen/mic?url&no-inline'
 
 import { chatStore } from '../chatStore'
+import { isWeb } from '../phone'
 import { readPref } from '../prefs'
 import { isKokoro, kokoro, replyEngine, speaker, type Voice } from '../speaker'
 import { findVoice } from '../VoiceSelect'
-import { createEar } from './ear'
+import ListenWorker from './listenWorker?worker'
 import { ReplyVoice } from './replyVoice'
 import { createVoiceChat, type VoiceMode } from './voiceChat'
 
@@ -21,7 +24,11 @@ export function replyVoiceNow(): Voice | null {
 }
 
 const conversation = createVoiceChat({
-  ear: createEar(),
+  ear: createEar({
+    createWorker: () => new ListenWorker(isWeb() ? {} : { name: 'desktop' }),
+    mic,
+    assets: new URL(KOKORO_ASSETS, document.baseURI).href,
+  }),
   chat: chatStore,
   voice: (on) => new ReplyVoice<Voice>({
     engine: replyEngine,

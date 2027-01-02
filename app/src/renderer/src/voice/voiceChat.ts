@@ -2,10 +2,9 @@
 // message box, and a conversation sends each thing said, speaks the reply and listens again.
 // It can be interrupted: talking over the reply stops it.
 
-import { cleanTranscript, isEcho, onlyStops } from '../../../shared/heard'
-import type { TurnTuning } from '../../../shared/turnDetector'
+import { cleanTranscript, type Ear, isEcho, onlyStops, type TurnTuning } from '@norn-apps/speech-listen'
+
 import type { ChatState } from '../chatStore'
-import type { Ear } from './ear'
 
 export type VoiceMode = 'dictate' | 'talk'
 

@@ -771,3 +771,5 @@ export const MATCH_END = '\u0003'
 
 /** Custom protocol that serves images from inside workspace roots to the editor. */
 export const LOCAL_FILE_SCHEME = 'verdandi-file'
+/** The speech models, for the page's workers. */
+export const MODELS_SCHEME = 'verdandi-models'

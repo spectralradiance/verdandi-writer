@@ -1,9 +1,8 @@
 import type { SpeechEngine, UtteranceEvents } from '@norn-apps/speech'
+import type { Ear, EarEvents, TurnTuning } from '@norn-apps/speech-listen'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import type { ChatTurn } from '../../../shared/chat'
-import type { TurnTuning } from '../../../shared/turnDetector'
-import type { Ear, EarEvents } from './ear'
 import { ReplyVoice } from './replyVoice'
 import { createVoiceChat, type VoiceChat } from './voiceChat'
 

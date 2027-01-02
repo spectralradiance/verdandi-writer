@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url'
 
 import { kokoroAssets } from '@norn-apps/speech-kokoro/vite'
+import { keepSpeaking } from '@norn-apps/speech-listen/vite'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin, searchForWorkspaceRoot } from 'vite'
@@ -86,6 +87,8 @@ export default defineConfig({
     }),
   ],
   resolve: {
+    // The packages from norns-kit would otherwise bring their own.
+    dedupe: ['@huggingface/transformers', '@norn-apps/speech-kokoro'],
     alias: [
       { find: /^node:fs\/promises$/, replacement: web('fs.ts') },
       { find: /^node:fs$/, replacement: web('fs.ts') },
@@ -96,9 +99,9 @@ export default defineConfig({
   define: {
     'process.platform': JSON.stringify('linux'),
   },
-  worker: { format: 'es' },
+  worker: { format: 'es', plugins: () => [keepSpeaking()] },
   // Found only once a speech worker starts, they would make the dev server reload the page then.
-  optimizeDeps: { include: ['@huggingface/transformers', '@norn-apps/speech-kokoro'] },
+  optimizeDeps: { include: ['@huggingface/transformers', '@norn-apps/speech-kokoro', '@norn-apps/speech-kokoro/worker', '@norn-apps/speech-listen', '@norn-apps/speech-listen/local', '@norn-apps/speech-listen/worker'] },
   build: {
     outDir: fileURLToPath(new URL('./dist-web', import.meta.url)),
     emptyOutDir: true,
@@ -108,7 +111,7 @@ export default defineConfig({
     port: 5199,
     strictPort: true,
     // VERDANDI_SEED_DIR lets `verdandiDev.seed('/@fs/…/seed.json')` read test documents from outside the app.
-    fs: { allow: [searchForWorkspaceRoot(process.cwd()), ...(process.env.VERDANDI_SEED_DIR ? [process.env.VERDANDI_SEED_DIR] : [])] },
+    fs: { allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL('../../norns-kit', import.meta.url)), ...(process.env.VERDANDI_SEED_DIR ? [process.env.VERDANDI_SEED_DIR] : [])] },
   },
   preview: { port: 5198, strictPort: true },
 })

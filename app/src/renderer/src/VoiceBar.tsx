@@ -10,7 +10,7 @@ import { useComputerVoices, VoiceSelect } from './VoiceSelect'
 /** What the microphone is doing, in a few words. */
 function describe({ mode, phase, progress }: VoiceState, canInterrupt: boolean): string {
   switch (phase) {
-    case 'starting': return progress === null ? 'Starting…' : `Downloading speech recognition, once: ${Math.round(progress * 100)}%`
+    case 'starting': return progress === null ? 'Starting…' : `Getting speech recognition ready: ${Math.round(progress * 100)}%`
     case 'listening': return mode === 'talk' ? 'Listening' : 'Dictating'
     case 'hearing': return 'Hearing you…'
     case 'writing': return 'Writing it down…'

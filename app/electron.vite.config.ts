@@ -1,4 +1,7 @@
+import { fileURLToPath } from 'node:url'
+
 import { kokoroAssets } from '@norn-apps/speech-kokoro/vite'
+import { keepSpeaking } from '@norn-apps/speech-listen/vite'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'electron-vite'
@@ -12,8 +15,11 @@ export default defineConfig({
     // kokoroAssets serves the files the local voices (Kokoro) run on from the app, not a CDN.
     plugins: [react(), tailwindcss(), kokoroAssets()],
     // The voices' worker loads part of its runtime on demand, which needs module workers.
-    worker: { format: 'es' },
+    worker: { format: 'es', plugins: () => [keepSpeaking()] },
+    // The packages from norns-kit would otherwise bring their own, which modelSource.ts doesn't reach.
+    resolve: { dedupe: ['@huggingface/transformers', '@norn-apps/speech-kokoro'] },
+    server: { fs: { allow: [fileURLToPath(new URL('.', import.meta.url)), fileURLToPath(new URL('../../norns-kit', import.meta.url))] } },
     // Found only once a speech worker starts, they would make the dev server reload the page then.
-    optimizeDeps: { include: ['@huggingface/transformers', '@norn-apps/speech-kokoro'] },
+    optimizeDeps: { include: ['@huggingface/transformers', '@norn-apps/speech-kokoro', '@norn-apps/speech-kokoro/worker', '@norn-apps/speech-listen', '@norn-apps/speech-listen/local', '@norn-apps/speech-listen/worker'] },
   },
 })

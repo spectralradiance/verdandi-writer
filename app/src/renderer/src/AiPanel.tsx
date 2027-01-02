@@ -1,8 +1,9 @@
 import { type ReactNode, useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react'
 
+import { insertDictation } from '@norn-apps/speech-listen'
+
 import type { AiEvent, AiProfile, AiSettingsState, AiTask } from '../../shared/ai'
 import { chatTitle } from '../../shared/chat'
-import { insertDictation } from '../../shared/heard'
 import { samePath } from '../../shared/paths'
 import type { AiServiceStatus } from '../../shared/ipc'
 import { describeMetrics, measureText, type TextMetrics } from '../../shared/readability'
