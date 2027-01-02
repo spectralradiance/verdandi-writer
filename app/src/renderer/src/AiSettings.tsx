@@ -3,15 +3,15 @@ import { useEffect, useRef, useState } from 'react'
 import {
   AI_TASKS, type AiConfig, type AiEvent, type AiProfile, type AiProviderId, type AiSettingsState, type AiTask, PROVIDERS, type SecretName,
 } from '../../shared/ai'
-import type { ProviderStatus, SidecarStatus } from '../../shared/ipc'
-import { AiServerSettings } from './AiServer'
+import type { ProviderStatus, AiServiceStatus } from '../../shared/ipc'
+import { AiStatusSettings } from './AiStatus'
 import { errorMessage } from './target'
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import { OllamaModels } from './OllamaModels'
 
 /** The AI pages of the Settings dialog. */
 export const AI_PAGES = [
-  { id: 'ai-server', label: 'AI server' },
+  { id: 'ai-status', label: 'AI status' },
   { id: 'ai-keys', label: 'Keys' },
   { id: 'ai-local', label: 'Local models' },
   { id: 'ai-profiles', label: 'Models' },
@@ -31,11 +31,11 @@ const KEY_LABELS: Record<SecretName, string> = {
 const EFFORTS = ['', 'low', 'medium', 'high', 'xhigh', 'max']
 
 interface AiSettingsPageProps {
-  status: SidecarStatus | null
+  status: AiServiceStatus | null
   page: AiPage
 }
 
-/** One AI page of the Settings dialog: server, keys, local models, model profiles, routing or prompts. */
+/** One AI page of the Settings dialog: status, keys, local models, model profiles, routing or prompts. */
 export function AiSettingsPage({ status, page: tab }: AiSettingsPageProps) {
   const providers = status?.health?.providers ?? []
   const [state, setState] = useState<AiSettingsState | null>(null)
@@ -54,8 +54,8 @@ export function AiSettingsPage({ status, page: tab }: AiSettingsPageProps) {
   return (
     <>
         {error && <p className="lexical-message status-error">{error}</p>}
-        {tab === 'ai-server' && <AiServerSettings status={status} />}
-        {!state && tab !== 'ai-server' && <p className="lexical-message">Loading…</p>}
+        {tab === 'ai-status' && <AiStatusSettings status={status} />}
+        {!state && tab !== 'ai-status' && <p className="lexical-message">Loading…</p>}
         {state && tab === 'ai-keys' && <KeysTab state={state} onChange={guard} />}
         {state && tab === 'ai-local' && <OllamaModels state={state} onState={guard} onSaveConfig={saveConfig} gpu={status?.health?.gpu ?? null} />}
         {state && tab === 'ai-profiles' && <ProfilesTab config={state.config} providers={providers} onSave={saveConfig} />}
@@ -79,7 +79,7 @@ function KeysTab({ state, onChange }: { state: AiSettingsState; onChange: (promi
       {!state.encryptionAvailable && (
         <p className="lexical-message status-error">This system cannot encrypt secrets, so keys cannot be stored.</p>
       )}
-      <p className="lexical-hint">Keys are encrypted with Windows (DPAPI) and only passed to the AI server on this computer. Saving restarts the AI server.</p>
+      <p className="lexical-hint">Keys are encrypted with Windows (DPAPI) and kept on this computer. Each goes only to its own provider.</p>
       {state.keys.map((key) => (
         <div key={key.name} className="settings-row">
           <span className="settings-label">{KEY_LABELS[key.name]}</span>

@@ -4,23 +4,8 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { DEFAULT_AI_CONFIG, normalizeAiConfig } from '../shared/ai'
-import { parseSse } from './aiBridge'
 import { DEFAULT_PROMPTS, PromptStore, renderTemplate } from './prompts'
 import { type Cipher, SecretStore } from './secrets'
-
-describe('parseSse', () => {
-  it('returns complete events and keeps the unfinished tail', () => {
-    const first = parseSse('data: {"type":"start","profile":"claude"}\n\ndata: {"type":"text","text":"Hel')
-    expect(first.events).toEqual([{ type: 'start', profile: 'claude' }])
-    const second = parseSse(`${first.rest}lo"}\n\n: comment\n\ndata: not json\n\n`)
-    expect(second.events).toEqual([{ type: 'text', text: 'Hello' }])
-    expect(second.rest).toBe('')
-  })
-
-  it('accepts CRLF separators', () => {
-    expect(parseSse('data: {"type":"done","stop_reason":"end_turn"}\r\n\r\n').events).toHaveLength(1)
-  })
-})
 
 describe('prompt templates', () => {
   it('split into system and user parts and fill placeholders', () => {

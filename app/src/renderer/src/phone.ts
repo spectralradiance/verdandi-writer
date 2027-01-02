@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 
-/** The web and phone build (src/web), where the desktop's AI server, dictionary and menus aren't. */
+/** The web and phone build (src/web), where the desktop's AI, dictionary and menus aren't. */
 export const isWeb = (): boolean => window.verdandi.window.platform === 'web'
 
 /** Narrower than the desktop window can get: a phone, or a phone-sized browser window. */

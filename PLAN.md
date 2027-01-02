@@ -40,30 +40,23 @@ Electron main process (Node)
  ├─ Workspace service   — multiple root folders, section discovery, file watching, in-place atomic saves
  ├─ Dictionary service  — better-sqlite3 over wiktionary.db (reused from the prototype)
  ├─ Lexicon service     — saved words
- ├─ Secrets             — API keys in the OS keychain (safeStorage), passed to the sidecar at launch
- └─ Sidecar manager     — starts and stops the Python process, checks its health, restarts it if it crashes
-        ▲  HTTP + SSE on 127.0.0.1:<random port>, per-session bearer token
-Python AI sidecar (FastAPI + uvicorn, own venv)
- ├─ Router              — picks a model profile for each task, with fallback (§2a)
- ├─ Provider layer      — one interface; the rest of the app never imports a vendor SDK
- │   ├─ ollama          — local models served by Ollama (any GPU or the CPU)
- │   ├─ anthropic       — Claude
- │   ├─ openai          — ChatGPT / OpenAI models
- │   ├─ gemini          — Google Gemini (google-genai SDK)
- │   └─ openai_compat   — any OpenAI-compatible endpoint (base URL + key): OpenRouter,
- │                        privacy-focused open-model hosts, or a local server later
- ├─ Embeddings          — sentence-transformers (bge-small) for related-notes search
- ├─ GPU job queue       — one GPU job at a time, cancellable, streamed over SSE (from the prototype)
- └─ Prompt templates    — editable Markdown files, independent of the provider (§3)
+ ├─ Secrets             — API keys encrypted by the system (safeStorage), each sent only to its own provider
+ ├─ AI bridge           — prompts, which model for each task with fallback (§2a), the run log
+ └─ @norn-apps/ai-core  — shared by the Norn apps (norns-kit); the rest of the app never imports a vendor SDK
+     ├─ ollama          — local models served by Ollama (any GPU or the CPU)
+     ├─ anthropic       — Claude, through the official SDK
+     ├─ openai, gemini  — ChatGPT and Google, through the API both have in common
+     ├─ compatible      — any host with an API like OpenAI's (base URL + key)
+     └─ history         — what assistants did in every Norn app, in one folder
 ```
 
-**Why Electron with a Python sidecar:**
+**Why Electron:**
 - The app edits folders on disk in place, so it needs real filesystem access and file watching. Electron provides both.
 - `better-sqlite3` and the existing dictionary code run in Node without changes.
 - The prototype's React and CodeMirror code moves straight into the renderer.
-- Embeddings belong in Python, where the prototype already has working code. Running local models is left to Ollama, which handles downloads, quantization and every kind of GPU.
-- The editor never depends on the sidecar. Editing, dictionary and lexicon work even when Python isn't running, and only the AI panel shows "offline".
-- All AI calls go through the sidecar, whichever provider serves them. That puts prompts, routing and history logging in one place, and the renderer uses a single streaming interface.
+- Running local models is left to Ollama, which handles downloads, quantization and every kind of GPU.
+- The editor never depends on the AI. Editing, dictionary and lexicon work with it turned off.
+- All AI calls go through the bridge in the main process, whichever provider serves them. That puts prompts, routing and history logging in one place, and the renderer uses a single streaming interface.
 
 **Why CodeMirror 6 and not ProseMirror, Milkdown or TipTap:**
 - The file on disk stays the source of truth, with no round-trip formatting loss. This matters more now that we edit your original files in place.
@@ -85,9 +78,9 @@ class Provider(Protocol):
 - **One request shape:** `GenerateRequest` holds the system prompt, messages, max tokens, temperature and stop sequences. Each adapter translates it to its vendor's format. For example, Claude takes the system prompt as a separate field, OpenAI takes it as a message with the `system` role, and Gemini takes it as `system_instruction`.
 - **One event shape:** every stream produces `text_delta`, `usage` (input and output tokens), `done` (stop reason) and `error`.
 - **One error set:** vendor errors map to `auth`, `rate_limit`, `context_too_long`, `unavailable` and `bad_request`. The router uses these to decide whether to fall back, so features never see vendor-specific errors.
-- **Adapters use the official SDKs**: `anthropic`, `openai` and `google-genai`, plus the `openai` SDK pointed at a custom `base_url` for `openai_compat`. The alternative is LiteLLM, which covers more vendors with one dependency but is a thick, fast-moving layer. The interface above keeps it possible to switch to LiteLLM later without touching features.
+- **The providers live in `@norn-apps/ai-core`**: Claude through the official SDK, OpenAI, Gemini and compatible hosts through the chat API they share, and Ollama through its own.
 - **`openai_compat`** is how privacy-focused hosted open models plug in: OpenRouter, Together, Fireworks, or any host with an OpenAI-style API. LM Studio's local server works the same way, though it counts as a cloud provider for the mode filter.
-- **`ollama`** runs local models through Ollama's native API, on any GPU or the CPU. It sizes each request's context window to fit the prompt, since Ollama's default would silently cut a long document. The app manages Ollama's models from AI settings → Local models: what's downloaded (size, compression, context, abilities, memory use), downloading with progress, deleting and unloading. That part talks to Ollama from the main process, so it needs no Python.
+- **`ollama`** runs local models through Ollama's native API, on any GPU or the CPU. It sizes each request's context window to fit the prompt, since Ollama's default would silently cut a long document. The app manages Ollama's models from AI settings → Local models: what's downloaded (size, compression, context, abilities, memory use), downloading with progress, deleting and unloading.
 - **Model profiles** live in settings. A profile is a named `{provider, model, params}`, for example:
   ```json
   "profiles": {
@@ -104,7 +97,7 @@ class Provider(Protocol):
   }
   ```
 - **Modes:** *Local* only allows local (`ollama`) profiles. *Cloud* only allows remote profiles. *Hybrid* (the default) follows the routing table. The AI panel can override the profile for a single request, and it shows when a fallback was used.
-- **Keys:** each provider's API key is stored in the OS keychain (safeStorage) and passed to the sidecar as an environment variable at launch. Keys are never written to settings files.
+- **Keys:** each provider's API key is stored in the OS keychain (safeStorage) and read only in the main process, which sends it to that provider. Keys are never written to settings files.
 - **Provenance:** every run records the profile, provider, model, token usage and a hash of the input.
 - **Contract tests:** one shared test suite runs against every adapter, using recorded fixtures offline, plus an optional live smoke test when a key is set.
 
@@ -375,19 +368,10 @@ Ilse's chapters are short. She is the reader's ear on the mainland.
 ```
 verdandi-writer/
   app/                  # Electron + React + TS (electron-vite)
-    src/main/           # workspace, dictionary, lexicon, sidecar manager, IPC
+    src/main/           # workspace, dictionary, lexicon, AI bridge, IPC
     src/preload/
     src/renderer/       # React UI, CodeMirror extensions
-  sidecar/              # Python FastAPI AI server
-    verdandi_ai/
-      main.py           # routes: /health, /providers, /ai/run (SSE), /jobs, /embed
-      router.py         # task → profile → provider, mode filtering, fallback
-      types.py          # GenerateRequest, StreamEvent, ProviderError kinds
-      providers/        # claude.py, openai_chat.py (OpenAI and compatible hosts), gemini.py, ollama.py
-      jobs.py           # GPU queue (from the prototype)
-    tests/
-    requirements.txt
-  scripts/              # dev.ps1 (launch both), setup-sidecar.ps1 (venv)
+  scripts/              # dev.ps1 (run the app, or try it on the samples)
   PLAN.md
 ```
 
@@ -634,7 +618,7 @@ Builds the format in §3c: one file per layer, with sections as headings. The ed
 ## 5. Decisions
 
 **Decided:**
-- Electron plus a Python AI sidecar.
+- Electron, with the AI in its main process through the core the Norn apps share, `@norn-apps/ai-core` (Jan 1, 2027). It was a Python server ("sidecar", FastAPI) before; Phases 0, 4 and 5 describe that one. Moving it means no Python to install, one set of providers for every app, and one history of what assistants did.
 - AI runs through a provider abstraction: local models through Ollama, plus Claude, OpenAI, Gemini and any OpenAI-compatible host. The modes are Local, Cloud and Hybrid.
 - LM Studio / Bionic is deferred.
 - The sidecar no longer runs models itself (Nov 2026). The transformers/bitsandbytes provider and its PyTorch install were removed in favour of Ollama: smaller quantized downloads, faster loading, any GPU or the CPU, tool calling, and model management through its API. Analysis that needs a model's internals (per-token probabilities, hidden states, fine-tuning) would come back as an optional PyTorch add-on, not as a chat provider.
@@ -650,5 +634,5 @@ Builds the format in §3c: one file per layer, with sections as headings. The ed
 - Layer files (2026-11-23, Phase 9): a document becomes one file per layer instead of one file per section (§3c). The main file holds the text and the frontmatter; each other layer has a file of its own. Sections are headings at one level, matched across files by name, with no hidden ids. Whether a heading shows in exports is a field of the section (`heading: false`). Notes are no longer anchored to a paragraph; they belong to their section.
 
 **Open questions:**
-- **AI on web and mobile:** the sidecar is a local Python process. Without it, cloud calls need either your API keys stored on the device (web storage is weaker than the OS keychain) or a small hosted relay. "Your desktop's model" on a phone needs the desktop sidecar reachable over the network, which today binds to 127.0.0.1 only.
+- **AI on web and mobile:** the AI runs in the desktop app's main process. Without it, cloud calls need either your API keys stored on the device (web storage is weaker than the OS keychain) or a small hosted relay. "Your desktop's model" on a phone needs the desktop app reachable over the network.
 - **Publish transport:** does Verdandi call Skuldr's API (signing in to your Skuldr instance), or open Skuldr with the draft attached? Decided with Skuldr.

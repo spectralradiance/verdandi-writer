@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import type { AiEvent, AiRunRequest } from '../../shared/ai'
+import type { AiEvent, AiRunRequest, AiUse } from '../../shared/ai'
 import { MATCH_END, MATCH_START } from '../../shared/ipc'
 import { type AgentHost, AgentToolbox } from './agentTools'
 import { chatStore, flattenTranscript } from './chatStore'
@@ -70,11 +70,13 @@ describe('flattenTranscript', () => {
 describe('chat agent loop', () => {
   const requests: AiRunRequest[] = []
   let listener: ((runId: string, event: AiEvent) => void) | null = null
+  const kept: AiUse[] = []
   // The events each successive run streams back.
   let script: AiEvent[][] = []
 
   beforeEach(() => {
     requests.length = 0
+    kept.length = 0
     const verdandi = {
       ai: {
         onEvent: (next: typeof listener) => {
@@ -90,6 +92,7 @@ describe('chat agent loop', () => {
           return id
         },
         cancel: async () => {},
+        keep: async (use: AiUse) => void kept.push(structuredClone(use)),
       },
     }
     ;(globalThis as unknown as { window: unknown }).window = { verdandi }
@@ -105,7 +108,7 @@ describe('chat agent loop', () => {
         { type: 'start', profile: 'claude', provider: 'anthropic', provider_label: 'Anthropic', model: 'm', fallback: false, skipped: [] },
         { type: 'text', text: 'Let me look.' },
         { type: 'tool_call', id: 't1', name: 'read_file', input: { path: 'C:\\w\\a.md' } },
-        { type: 'assistant_message', provider: 'anthropic', content: native },
+        { type: 'assistant_message', provider: 'anthropic', model: 'm', setup: 'abc', content: native },
         { type: 'done', stop_reason: 'tool_use' },
       ],
       [{ type: 'text', text: 'It reads well.' }, { type: 'done', stop_reason: 'end_turn' }],
@@ -122,7 +125,7 @@ describe('chat agent loop', () => {
     expect(requests[1].history?.[1]).toEqual({
       role: 'assistant',
       content: [{ type: 'text', text: 'Let me look.' }, { type: 'tool_call', id: 't1', name: 'read_file', input: { path: 'C:\\w\\a.md' } }],
-      native: { provider: 'anthropic', content: native },
+      native: { provider: 'anthropic', model: 'm', setup: 'abc', content: native },
     })
     expect(requests[1].history?.[2]).toEqual({ role: 'user', content: [{ type: 'tool_result', tool_call_id: 't1', content: 'Body text', is_error: false }] })
 
@@ -134,6 +137,17 @@ describe('chat agent loop', () => {
       { type: 'text', text: 'It reads well.' },
     ])
     expect(chatStore.snapshot().busy).toBe(false)
+    // What it did goes in the shared history: each tool, then the answer with every run it took.
+    expect(kept).toEqual([
+      { did: 'read_file', summary: 'Read a.md', runs: ['run-1'] },
+      { did: 'chat', summary: 'Was asked “Check a.md”', runs: ['run-1', 'run-2'] },
+    ])
+  })
+
+  it('says in the shared history when an answer didn’t come', async () => {
+    script = [[{ type: 'error', kind: 'unavailable', message: 'Down' }]]
+    await chatStore.send('Hello', {}, {})
+    expect(kept).toEqual([{ did: 'chat', summary: 'Was asked “Hello”', runs: ['run-1'], error: 'Down' }])
   })
 
   it('sends every message to the chat\'s own model, with no fallback', async () => {

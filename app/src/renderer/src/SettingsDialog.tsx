@@ -5,7 +5,7 @@ import {
 } from '../../shared/preferences'
 import { X } from 'lucide-react'
 
-import type { SidecarStatus } from '../../shared/ipc'
+import type { AiServiceStatus } from '../../shared/ipc'
 import { AI_PAGES, type AiPage, AiSettingsPage } from './AiSettings'
 import { Modal } from './Modal'
 import { SpellingSettings } from './SpellingSettings'
@@ -19,7 +19,7 @@ const GROUPS: { label: string; pages: readonly { id: SettingsPage; label: string
   { label: 'AI', pages: AI_PAGES },
 ]
 
-/** The web build has no AI server, system spell checker settings or export yet. */
+/** The web build has no AI, system spell checker settings or export yet. */
 const WEB_GROUPS: typeof GROUPS = [{ label: 'General', pages: [{ id: 'appearance', label: 'Appearance' }, { id: 'sync', label: 'Sync' }] }]
 
 interface SettingsDialogProps {
@@ -29,8 +29,8 @@ interface SettingsDialogProps {
   /** The open document's title, or null when nothing is open to export. */
   exportTitle: string | null
   onExport: () => void
-  /** The AI server's state, for the AI pages. */
-  status: SidecarStatus | null
+  /** What the AI can use, for the AI pages. */
+  status: AiServiceStatus | null
   /** The page shown first. */
   page?: SettingsPage
 }

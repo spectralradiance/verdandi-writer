@@ -5,27 +5,24 @@ A Markdown editor for writing, vocabulary and linguistic research. See [PLAN.md]
 Verdandi is one of three Norn apps: **Urdr Reader** is for reading (highlights from it land in your notes) and **Skuldr Social** for publishing (finished drafts go there as pages or stories).
 
 - `app/`: Electron + React + TypeScript desktop app
-- `sidecar/`: Python FastAPI server for AI and GPU work, launched by the app
-- `scripts/`: setup and dev helpers
+- `scripts/`: `dev.ps1`, to run the app and try it on the samples
 - `docs/FORMAT.md`: the document format (one file per layer, sections as headings), for converting Markdown you already have
 
 ## Setup (Windows, PowerShell)
 
-Requires Node.js 22+ and Python 3.11+. For local models, also install [Ollama](https://ollama.com/download).
+Requires Node.js 22.18+ and, beside this folder, [norns-kit](https://github.com/spectralradiance/norns-kit) with its packages built (`npm install; npm run build -w @norn-apps/ai-core -w @norn-apps/git-sync`). For local models, also install [Ollama](https://ollama.com/download).
 
 ```powershell
-.\scripts\setup-sidecar.ps1           # venv + FastAPI + the AI providers' SDKs
-cd app; npm install                   # also downloads the Electron binary
+cd app; npm install   # also downloads the Electron binary
 ```
 
 ## Run
 
 ```powershell
-.\scripts\dev.ps1               # the app; it starts and stops the sidecar itself
-.\scripts\dev.ps1 -SidecarOnly  # just the sidecar on :8765, printing its token
+.\scripts\dev.ps1
 ```
 
-The status bar shows the sidecar state, GPU memory, whether Ollama is running and which AI providers have keys. Click it for details, logs and a restart button.
+The AI panel's icon with a dot shows whether the AI is on. Click it (or open **Settings → AI status**) for GPU memory, whether Ollama is running, which AI providers have keys, a log of runs, and a button to turn the AI off or on.
 
 API keys are set in the app under **AI → ⚙ AI settings → Keys** (stored encrypted). Keys already in the environment the app starts from (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`) also work; keys saved in the app take precedence.
 
@@ -157,11 +154,11 @@ Open the **AI** panel (button in the document header, or Ctrl+J). It has two vie
 
 Escape turns the microphone off, and so does leaving the chat or reading something aloud. Your voice stays on this computer: speech is noticed by Silero and written down by Whisper (small), on the graphics card, and only the words go to the chat's model. The first use downloads them (about 410 MB, and 330 MB for Kokoro's voice); after that they work offline. They stay in graphics memory (about 1.2 GB) for five minutes after you stop. Without WebGPU, a smaller Whisper runs on the processor, taking several seconds for each thing said. Speech is taken to be in the language Windows is set to, and unusual names may be misspelled.
 
-With **Agent** (the robot) on, the chat can act on your work: ask it to tighten a section, check the piece for consistency, or carry a change through every section. It works in steps, using tools to list the open files, read them (unsaved edits included), read the outline, and search the workspace, then suggests edits. Each tool it uses shows as a line in its reply. Edits are never written directly: they appear in the editor as suggestions, exactly like a draft, so you accept or reject each one. It can only edit files that are open, and the first edit to a file in each answer saves a "Before AI" version to History. **Stop** ends it after the current step, and it stops on its own after 30 steps. Agent mode needs a model that can use tools: Claude, OpenAI, an OpenAI-compatible host, or an Ollama model that lists **tools** among its abilities (Settings → Routing → Agent); Gemini is skipped. Small local models often use tools poorly.
+With **Agent** (the robot) on, the chat can act on your work: ask it to tighten a section, check the piece for consistency, or carry a change through every section. It works in steps, using tools to list the open files, read them (unsaved edits included), read the outline, and search the workspace, then suggests edits. Each tool it uses shows as a line in its reply. Edits are never written directly: they appear in the editor as suggestions, exactly like a draft, so you accept or reject each one. It can only edit files that are open, and the first edit to a file in each answer saves a "Before AI" version to History. **Stop** ends it after the current step, and it stops on its own after 30 steps. Agent mode needs a model that can use tools: Claude, OpenAI, Gemini, an OpenAI-compatible host, or an Ollama model that lists **tools** among its abilities (Settings → Routing → Agent). Small local models often use tools poorly.
 
 Set up providers under **⚙ AI settings**:
 
-- **Keys** — Anthropic, OpenAI, Gemini, and an optional OpenAI-compatible host (base URL + key; works for OpenRouter-style hosts or LM Studio's local server). Keys are encrypted with Windows (DPAPI) and passed only to the local AI server.
+- **Keys** — Anthropic, OpenAI, Gemini, and an optional OpenAI-compatible host (base URL + key; works for OpenRouter-style hosts or LM Studio's local server). Keys are encrypted with Windows (DPAPI) and kept on this computer; each goes only to its own provider.
 - **Local models** — models in [Ollama](https://ollama.com): see below.
 - **Models** — profiles (provider + model id). Claude defaults to `claude-opus-5`; OpenAI/Gemini/compatible profiles need a model id. **Test** checks one profile with no fallback.
 - **Routing** — the order each task tries models in. Models that are not set up are skipped, and a model that fails before writing anything falls back to the next.
@@ -173,7 +170,7 @@ Set up providers under **⚙ AI settings**:
 
 - **The passages are the notes themselves**, copied word for word from the files, with the file and line. **Show around it** adds the text before and after, **Show in folder** finds the file, and **Open** appears for files in the workspace. Copies of the same passage show once.
 - **The summary** is written by the Ollama model from the best passages that fit (about 28,000 characters); the heading says how many of how many. Numbers go to the passage they cite. Each quote is looked up in the passages: a match is highlighted, and one whose words aren't there is underlined and marked “not in your notes”.
-- **It stays on this computer.** The summary goes to Ollama directly, never through the AI server, and is refused if Ollama's address isn't this computer or the model runs on Ollama's own servers. The folders have an index of their own (`%APPDATA%\Verdandi Writer\notes.db`, which holds a copy of their text), so the AI panel's agent can't search them, unless the same folder is also in the workspace. Questions and answers aren't saved.
+- **It stays on this computer.** The summary goes to Ollama directly, never through the rest of the app's AI, and is refused if Ollama's address isn't this computer or the model runs on Ollama's own servers. The folders have an index of their own (`%APPDATA%\Verdandi Writer\notes.db`, which holds a copy of their text), so the AI panel's agent can't search them, unless the same folder is also in the workspace. Questions and answers aren't saved.
 - **Files that look like they hold passwords, keys or card numbers are left out**, and none of their text is stored. The panel lists them, and any can be let in. The check goes by patterns, so it can miss one, or hold back a file that is harmless.
 
 ### Local models with Ollama
@@ -191,6 +188,8 @@ To find a model, **Download** offers three ways, each marking whether the downlo
 Each request gets a context window sized to it (at least 8K tokens, at most what the model takes), so a long document isn't silently cut. A thinking model (Qwen 3, DeepSeek R1…) answers without thinking unless its profile turns **thinking** on under **Models**.
 
 Every run is logged (task, model, token usage, input hash, output) to `%APPDATA%\Verdandi Writer\ai-history\<month>.jsonl`.
+
+What the AI did also goes, a line each, in the history all the Norn apps share, in `Documents\Norns\AI history`: answers in the chat and the tools they used, drafts, feedback and suggestions, with the model and the tokens used. It has the start of what you asked, but not what was written. Fylgja's **AI history** page shows it. Ask my notes is in neither.
 
 ## Finding, exporting and tracking
 
@@ -279,20 +278,17 @@ The app keeps its settings, keys, history and dictionary in `%APPDATA%\Verdandi 
 
 ```powershell
 cd app; npm run lint; npm run typecheck; npm test; npm run build; npm run build:web
-cd sidecar; .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-## How the app and sidecar connect
+## How the AI works
 
-- The app spawns `sidecar/.venv` Python on a free `127.0.0.1` port with a random per-launch bearer token (passed by environment variable, never on the command line).
-- Every sidecar route requires the token. The renderer never talks to the sidecar directly; it goes through the main process over IPC.
-- The sidecar is given the app's process id and exits when the app does, so it cannot outlive the app, even after a crash.
-- If the sidecar dies or fails three health checks, the app restarts it with backoff, up to three attempts, then shows the error and logs.
-- `VERDANDI_PYTHON` and `VERDANDI_SIDECAR_DIR` override the Python and sidecar locations.
+- Models are reached through [`@norn-apps/ai-core`](https://github.com/spectralradiance/norns-kit/tree/main/packages/ai-core), which the Norn apps share, from the app's main process. There is no server and no open port.
+- `app/src/main/aiBridge.ts` runs each task: it fills the prompt, tries the task's models in order, passes the answer to the window as it comes, and keeps the records. `aiProviders.ts` says which providers can be used now.
+- The window never sees a key: it is only told whether one is set. The agent's tools run in the window, on the open files.
 
 ## License
 
-[GPL-3.0-or-later](LICENSE), for both the app and the sidecar. Forks and modified versions
+[GPL-3.0-or-later](LICENSE). Forks and modified versions
 you distribute must also be released under the GPL. An [additional permission](LICENSE-EXCEPTION)
 allows distribution through app stores such as Apple's, as long as the source stays freely
 available elsewhere. Contributions are accepted under the same terms. The Wiktionary data the app downloads

@@ -5,7 +5,7 @@
 // server, the 1 GB dictionary, exports, the search index) says so instead of failing quietly.
 
 import { normalizeAiConfig } from '../shared/ai'
-import type { DictionaryStatus, SearchStatus, SidecarStatus, SyncState, VerdandiApi, WorkspaceState } from '../shared/ipc'
+import type { AiServiceStatus, DictionaryStatus, SearchStatus, SyncState, VerdandiApi, WorkspaceState } from '../shared/ipc'
 import { normalizePreferences, type Preferences } from '../shared/preferences'
 import { setLocalFileUrlResolver } from '../shared/paths'
 import { DRIVE_FOLDER, dropboxClient, unregistered } from '../shared/drives'
@@ -171,7 +171,7 @@ const text = (value: unknown): string => {
   return value
 }
 
-const SIDECAR_OFF: SidecarStatus = { state: 'stopped', health: null, error: 'The AI server runs on the desktop app only.', restarts: 0 }
+const AI_OFF: AiServiceStatus = { state: 'stopped', health: null, error: 'The AI is on the desktop app only, for now.' }
 const SEARCH_OFF: SearchStatus = { files: 0, indexing: false, done: 0, total: 0, ready: false }
 const DICTIONARY_OFF: DictionaryStatus = { available: false, path: null, error: 'The dictionary is on the desktop app only, for now.' }
 
@@ -199,10 +199,10 @@ export const webApi: VerdandiApi = {
     addWord: async () => [],
     removeWord: async () => [],
   },
-  sidecar: {
-    getStatus: async () => SIDECAR_OFF,
+  aiService: {
+    getStatus: async () => AI_OFF,
     getLogs: async () => [],
-    restart: async () => {},
+    start: async () => {},
     stop: async () => {},
     onStatus: noop,
   },
@@ -419,6 +419,7 @@ export const webApi: VerdandiApi = {
     openPrompts: notAvailable('AI') as VerdandiApi['ai']['openPrompts'],
     run: notAvailable('AI') as VerdandiApi['ai']['run'],
     cancel: async () => {},
+    keep: async () => {},
     render: notAvailable('AI') as VerdandiApi['ai']['render'],
     onEvent: noop,
   },

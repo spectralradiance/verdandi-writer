@@ -16,6 +16,10 @@ export interface AiProfile {
     num_ctx?: number
     /** Ollama: let a thinking model think before it answers (off by default). */
     think?: boolean
+    /** OpenAI-style hosts: an address of this model's own. */
+    base_url?: string
+    /** Claude: false keeps Anthropic from passing what a model declines to another Claude model. */
+    fallbacks?: boolean
   }
 }
 
@@ -31,7 +35,7 @@ export const AI_TASKS: { id: AiTask; label: string; description: string }[] = [
   { id: 'lexical', label: 'Word choice', description: 'Alternatives for a word in context' },
   { id: 'structure', label: 'Structure', description: 'Order, balance and gaps across the whole document’s outline' },
   { id: 'chat', label: 'Chat', description: 'A conversation about the focused text' },
-  { id: 'agent', label: 'Agent', description: 'Chat that reads your files and suggests edits (needs Claude or an OpenAI-style model)' },
+  { id: 'agent', label: 'Agent', description: 'Chat that reads your files and suggests edits (needs a model that can use tools)' },
 ]
 
 export const PROVIDERS: { id: AiProviderId; label: string; kind: 'cloud' | 'local'; keyName: string | null }[] = [
@@ -42,7 +46,7 @@ export const PROVIDERS: { id: AiProviderId; label: string; kind: 'cloud' | 'loca
   { id: 'ollama', label: 'Ollama (local)', kind: 'local', keyName: null },
 ]
 
-/** Secrets the app stores (encrypted) and passes to the sidecar as environment variables. */
+/** Secrets the app stores, encrypted. A key in the environment the app starts from works too, under the same name. */
 export const SECRET_NAMES = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'VERDANDI_COMPAT_API_KEY'] as const
 export type SecretName = (typeof SECRET_NAMES)[number]
 
@@ -64,17 +68,26 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
   },
 }
 
-/** Neutral content blocks: the sidecar translates them for each provider (sidecar/verdandi_ai/ai_types.py). */
+/** Neutral content blocks: app/src/main/aiBridge.ts gives them to the shared core (@norn-apps/ai-core), which speaks to each provider. */
 export type AiContentBlock =
   | { type: 'text'; text: string }
   | { type: 'tool_call'; id: string; name: string; input: Record<string, unknown> }
   | { type: 'tool_result'; tool_call_id: string; content: string; is_error?: boolean }
 
+/** A turn as its provider gave it. */
+export interface AiNative {
+  provider: string
+  content: unknown
+  /** The model that said it, and a mark of the instructions and tools it had; none in chats saved before 2027. */
+  model?: string
+  setup?: string
+}
+
 export interface AiMessage {
   role: 'user' | 'assistant'
   content: string | AiContentBlock[]
   /** The turn in the provider's own format, sent back to that provider unchanged (keeps Claude's thinking blocks). */
-  native?: { provider: string; content: unknown[] }
+  native?: AiNative
 }
 
 export interface AiToolSpec {
@@ -116,12 +129,23 @@ export type AiEvent =
   /** The model wants a tool run. input_error holds arguments that were not valid JSON. */
   | { type: 'tool_call'; id: string; name: string; input: Record<string, unknown>; input_error?: string }
   /** The finished turn in the provider's own format, for AiMessage.native. */
-  | { type: 'assistant_message'; provider: string; content: unknown[] }
+  | ({ type: 'assistant_message' } & AiNative)
   | { type: 'error'; kind: string; message: string; partial?: boolean }
+
+/** Something the chat did, for the history all the Norn apps share. */
+export interface AiUse {
+  /** `chat` for an answer, or the tool used. */
+  did: string
+  /** One line for people. */
+  summary: string
+  /** The runs it took. */
+  runs: string[]
+  error?: string
+}
 
 export interface AiKeyStatus {
   name: SecretName
-  /** A key is stored and can be decrypted, so the AI server gets it. */
+  /** A key is stored and can be decrypted. */
   set: boolean
   /** A key is stored but cannot be decrypted here (another user, machine or profile): enter it again. */
   unreadable: boolean

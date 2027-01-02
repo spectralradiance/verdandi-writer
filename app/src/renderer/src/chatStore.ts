@@ -303,6 +303,8 @@ interface StepResult {
   text: string
   calls: Extract<AiEvent, { type: 'tool_call' }>[]
   native: AiMessage['native']
+  /** The run's id, once it has one. */
+  run: string | null
   stopReason: string | null
   /** Set when the run failed or was cancelled. */
   failure: { kind: string; message: string } | null
@@ -310,7 +312,7 @@ interface StepResult {
 
 /** Runs one model step, streaming its text into the last turn, and resolves when it ends. */
 async function step(request: AiRunRequest, started: number): Promise<StepResult> {
-  const result: StepResult = { text: '', calls: [], native: undefined, stopReason: null, failure: null }
+  const result: StepResult = { text: '', calls: [], native: undefined, run: null, stopReason: null, failure: null }
   let finish: () => void = () => {}
   const finished = new Promise<void>((resolve) => { finish = resolve })
   const handle = (event: AiEvent) => {
@@ -333,7 +335,7 @@ async function step(request: AiRunRequest, started: number): Promise<StepResult>
         result.calls.push(event)
         return
       case 'assistant_message':
-        result.native = { provider: event.provider, content: event.content }
+        result.native = { provider: event.provider, model: event.model, setup: event.setup, content: event.content }
         return
       case 'done':
         result.stopReason = event.stop_reason
@@ -356,10 +358,17 @@ async function step(request: AiRunRequest, started: number): Promise<StepResult>
   } catch (error) {
     return { ...result, failure: { kind: 'bad_request', message: errorMessage(error) } }
   }
+  result.run = id
   await finished
   handlers.delete(id)
   if (currentRun === id) currentRun = null
   return result
+}
+
+/** A message as one line, for the history. */
+const shortMessage = (message: string) => {
+  const line = message.replace(/\s+/g, ' ').trim()
+  return line.length > 80 ? `${line.slice(0, 79)}…` : line
 }
 
 interface SendOptions {
@@ -407,7 +416,14 @@ export const chatStore = {
       ],
     })
 
+    // For the history the Norn apps share. An answer left behind by opening another chat was stopped.
+    const runs: string[] = []
+    let problem: string | undefined = 'Stopped.'
+    const keep = (did: string, summary: string, error?: string) => {
+      void window.verdandi.ai.keep({ did, summary, runs, ...(error ? { error } : {}) }).catch(() => {})
+    }
     const finish = (status: ChatTurn['status'], error: string | null = null) => {
+      problem = status === 'done' ? undefined : error ?? 'Stopped.'
       if (generation !== started) return
       updateLast((turn) => ({ ...turn, status, error }))
       set({ busy: false })
@@ -415,71 +431,77 @@ export const chatStore = {
       if (status !== 'done') settle()
     }
 
-    let rendered: { system: string; messages: AiMessage[] }
     try {
-      rendered = await window.verdandi.ai.render(task, { ...variables, message })
-    } catch (error) {
-      finish('error', errorMessage(error))
-      return
-    }
-    if (generation !== started) return
-    transcript = [...transcript, ...rendered.messages]
-
-    const toolbox = options.agent ? new AgentToolbox(options.agent, 'Agent') : null
-    for (let count = 0; count < MAX_STEPS; count += 1) {
-      const history = toolbox ? transcript : flattenTranscript(transcript)
-      const result = await step({
-        task,
-        variables: { ...variables, message },
-        history,
-        continuation: [],
-        tools: toolbox ? AGENT_TOOLS : undefined,
-        // The chat's own model only: no routing order and no fallback to another model.
-        profileId,
-        profileOnly: true,
-      }, started)
+      let rendered: { system: string; messages: AiMessage[] }
+      try {
+        rendered = await window.verdandi.ai.render(task, { ...variables, message })
+      } catch (error) {
+        finish('error', errorMessage(error))
+        return
+      }
       if (generation !== started) return
+      transcript = [...transcript, ...rendered.messages]
 
-      // What the model said this step joins the transcript, even when cut short.
-      const blocks: AiContentBlock[] = []
-      if (result.text.trim()) blocks.push({ type: 'text', text: result.text })
-      const runnable = toolbox && !result.failure && result.stopReason === 'tool_use' ? result.calls : []
-      for (const call of runnable) blocks.push({ type: 'tool_call', id: call.id, name: call.name, input: call.input })
-      if (blocks.length) {
-        transcript = [...transcript, {
-          role: 'assistant',
-          content: runnable.length ? blocks : result.text,
-          ...(result.native && !result.failure ? { native: result.native } : {}),
-        }]
-      }
-
-      if (result.failure) {
-        finish(result.failure.kind === 'cancelled' ? 'cancelled' : 'error', result.failure.kind === 'cancelled' ? null : result.failure.message)
-        return
-      }
-      if (!runnable.length || !toolbox) {
-        finish('done')
-        void nameChat()
-        return
-      }
-
-      // Run every call, then answer them all in one message.
-      const results: AiContentBlock[] = []
-      for (const call of runnable) {
-        const outcome = call.input_error !== undefined
-          ? { content: `The arguments were not valid JSON: ${call.input_error}`, isError: true, summary: `${call.name} had bad arguments` }
-          : await toolbox.run(call.name, call.input)
+      const toolbox = options.agent ? new AgentToolbox(options.agent, 'Agent') : null
+      for (let count = 0; count < MAX_STEPS; count += 1) {
+        const history = toolbox ? transcript : flattenTranscript(transcript)
+        const result = await step({
+          task,
+          variables: { ...variables, message },
+          history,
+          continuation: [],
+          tools: toolbox ? AGENT_TOOLS : undefined,
+          // The chat's own model only: no routing order and no fallback to another model.
+          profileId,
+          profileOnly: true,
+        }, started)
+        if (result.run) runs.push(result.run)
         if (generation !== started) return
-        results.push({ type: 'tool_result', tool_call_id: call.id, content: outcome.content, is_error: outcome.isError })
-        updateLast((turn) => ({ ...turn, parts: [...turn.parts, { type: 'tool', summary: outcome.summary, isError: outcome.isError }] }))
+
+        // What the model said this step joins the transcript, even when cut short.
+        const blocks: AiContentBlock[] = []
+        if (result.text.trim()) blocks.push({ type: 'text', text: result.text })
+        const runnable = toolbox && !result.failure && result.stopReason === 'tool_use' ? result.calls : []
+        for (const call of runnable) blocks.push({ type: 'tool_call', id: call.id, name: call.name, input: call.input })
+        if (blocks.length) {
+          transcript = [...transcript, {
+            role: 'assistant',
+            content: runnable.length ? blocks : result.text,
+            ...(result.native && !result.failure ? { native: result.native } : {}),
+          }]
+        }
+
+        if (result.failure) {
+          finish(result.failure.kind === 'cancelled' ? 'cancelled' : 'error', result.failure.kind === 'cancelled' ? null : result.failure.message)
+          return
+        }
+        if (!runnable.length || !toolbox) {
+          finish('done')
+          void nameChat()
+          return
+        }
+
+        // Run every call, then answer them all in one message.
+        const results: AiContentBlock[] = []
+        for (const call of runnable) {
+          const outcome = call.input_error !== undefined
+            ? { content: `The arguments were not valid JSON: ${call.input_error}`, isError: true, summary: `${call.name} had bad arguments` }
+            : await toolbox.run(call.name, call.input)
+          keep(call.name, outcome.summary, outcome.isError ? outcome.content.slice(0, 200) : undefined)
+          if (generation !== started) return
+          results.push({ type: 'tool_result', tool_call_id: call.id, content: outcome.content, is_error: outcome.isError })
+          updateLast((turn) => ({ ...turn, parts: [...turn.parts, { type: 'tool', summary: outcome.summary, isError: outcome.isError }] }))
+        }
+        transcript = [...transcript, { role: 'user', content: results }]
+        if (stopRequested) {
+          finish('cancelled')
+          return
+        }
       }
-      transcript = [...transcript, { role: 'user', content: results }]
-      if (stopRequested) {
-        finish('cancelled')
-        return
-      }
+      finish('error', `Stopped after ${MAX_STEPS} steps. Ask it to continue if it was not finished.`)
+    } finally {
+      if (runs.length) keep('chat', `Was asked “${shortMessage(message)}”`, problem)
     }
-    finish('error', `Stopped after ${MAX_STEPS} steps. Ask it to continue if it was not finished.`)
   },
 
   /** Sets the model this chat talks to from now on; new chats start with it too. */

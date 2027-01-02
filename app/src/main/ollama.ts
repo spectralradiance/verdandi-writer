@@ -3,8 +3,7 @@ import type { OllamaModel, OllamaPullProgress, OllamaStatus } from '../shared/ip
 /**
  * Manages Ollama's models through its HTTP API (https://github.com/ollama/ollama/blob/main/docs/api.md):
  * what is on disk and in memory, downloads with progress, deleting and unloading.
- * Chatting goes through the AI server (sidecar/verdandi_ai/providers/ollama.py).
- * Nothing here needs Python, so it can move to a shared package for web and mobile.
+ * Chatting goes through the shared core (@norn-apps/ai-core).
  */
 
 type Fetch = typeof fetch

@@ -2,7 +2,7 @@ import type { NotesEvent, NotesPassage } from '../shared/notesAsk'
 
 /**
  * The summary in "Ask my notes". It talks to Ollama on this computer directly:
- * not through the AI server, which can reach cloud models, and without the AI
+ * not through the AI bridge, which can reach cloud models, and without the AI
  * history, so neither the question nor the notes are written down anywhere.
  */
 

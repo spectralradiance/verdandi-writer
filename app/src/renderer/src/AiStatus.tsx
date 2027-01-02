@@ -1,41 +1,39 @@
-import { Server } from 'lucide-react'
+import { Sparkles } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 
 import { describeGpu, formatMegabytes } from '../../shared/format'
-import type { SidecarState, SidecarStatus } from '../../shared/ipc'
+import type { AiServiceState, AiServiceStatus } from '../../shared/ipc'
 import { errorMessage } from './target'
 
-export const SERVER_STATE_LABEL: Record<SidecarState, string> = {
-  starting: 'AI server starting…',
-  online: 'AI server online',
-  error: 'AI server offline',
-  stopped: 'AI server stopped',
+export const AI_STATE_LABEL: Record<AiServiceState, string> = {
+  online: 'AI on',
+  stopped: 'AI off',
 }
 
-/** The server's state by the AI panel's model: an icon with a dot (in words in its tooltip), and a way to its settings tab. */
-export function AiServerButton({ status, onOpen }: { status: SidecarStatus | null; onOpen: () => void }) {
-  const state = status?.state ?? 'starting'
+/** Whether the AI is on, by the AI panel's model: an icon with a dot (in words in its tooltip), and a way to its settings page. */
+export function AiStatusButton({ status, onOpen }: { status: AiServiceStatus | null; onOpen: () => void }) {
+  const state = status?.state ?? 'online'
   const ollama = status?.health?.providers.find((provider) => provider.id === 'ollama')
-  const note = state !== 'online' ? status?.error ?? '' : ollama?.configured ? 'Ollama running' : 'cloud only (Ollama not running)'
+  const note = state !== 'online' ? status?.error ?? '' : !ollama ? '' : ollama.configured ? 'Ollama running' : 'cloud only (Ollama not running)'
   return (
-    <button type="button" className="icon-button ai-chat-option ai-server-button" onClick={onOpen} aria-label={SERVER_STATE_LABEL[state]}
-      title={`${SERVER_STATE_LABEL[state]}${note ? ` · ${note}` : ''} · Click for server, GPU and provider settings`}>
-      <Server size={16} aria-hidden="true" />
+    <button type="button" className="icon-button ai-chat-option ai-server-button" onClick={onOpen} aria-label={AI_STATE_LABEL[state]}
+      title={`${AI_STATE_LABEL[state]}${note ? ` · ${note}` : ''} · Click for GPU, provider and log details`}>
+      <Sparkles size={16} aria-hidden="true" />
       <span className={`dot dot-${state}`} aria-hidden="true" />
     </button>
   )
 }
 
-/** The AI settings' Server tab: state, GPU and providers, with controls to run the server. */
-export function AiServerSettings({ status }: { status: SidecarStatus | null }) {
+/** The AI settings' Status page: on or off, the GPU, the providers and the log. */
+export function AiStatusSettings({ status }: { status: AiServiceStatus | null }) {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [logs, setLogs] = useState<string[]>([])
-  const state = status?.state ?? 'starting'
+  const state = status?.state ?? 'online'
   const health = status?.health
 
   const refreshLogs = useCallback(() => {
-    void window.verdandi.sidecar.getLogs().then(setLogs)
+    void window.verdandi.aiService.getLogs().then(setLogs)
   }, [])
 
   // Refresh on every state change.
@@ -53,18 +51,13 @@ export function AiServerSettings({ status }: { status: SidecarStatus | null }) {
     <div className="settings-section ai-server">
       <div className="ai-server-head">
         <span className={`dot dot-${state}`} aria-hidden="true" />
-        <strong>{SERVER_STATE_LABEL[state]}</strong>
+        <strong>{AI_STATE_LABEL[state]}</strong>
         <span className="ai-server-actions">
-          {(state === 'stopped' || state === 'error') && (
-            <button type="button" onClick={() => act(() => window.verdandi.sidecar.restart())} disabled={busy}>Start</button>
-          )}
-          {(state === 'online' || state === 'starting') && (
-            <>
-              <button type="button" onClick={() => act(() => window.verdandi.sidecar.restart())} disabled={busy}
-                title="Stop and start the AI server (picks up new keys and settings)">Restart</button>
-              <button type="button" onClick={() => act(() => window.verdandi.sidecar.stop())} disabled={busy}
-                title="Stop the AI server; AI features are unavailable until it is started">Stop</button>
-            </>
+          {state === 'stopped' ? (
+            <button type="button" onClick={() => act(() => window.verdandi.aiService.start())} disabled={busy}>Turn on</button>
+          ) : (
+            <button type="button" onClick={() => act(() => window.verdandi.aiService.stop())} disabled={busy}
+              title="Stops anything running; AI features are unavailable until it is turned on, or Verdandi is started again">Turn off</button>
           )}
         </span>
       </div>
@@ -77,10 +70,6 @@ export function AiServerSettings({ status }: { status: SidecarStatus | null }) {
           <dd>
             {describeGpu(health.gpu)}
             {health.gpu.devices[0] && <span className="ai-server-muted"> · {formatMegabytes(health.gpu.devices[0].memory_used_mb)} used · driver {health.gpu.devices[0].driver_version}</span>}
-          </dd>
-          <dt>Server</dt>
-          <dd>
-            {health.version} · Python {health.python} · {health.in_virtualenv ? 'virtual environment' : 'system Python (not a venv)'} · pid {health.pid}
           </dd>
         </dl>
       )}
@@ -103,7 +92,7 @@ export function AiServerSettings({ status }: { status: SidecarStatus | null }) {
       <h3 className="settings-subhead">
         Log <button type="button" className="link-button" onClick={refreshLogs}>refresh</button>
       </h3>
-      <pre className="log">{logs.slice(-80).join('\n') || 'No output yet.'}</pre>
+      <pre className="log">{logs.slice(-80).join('\n') || 'Nothing yet.'}</pre>
     </div>
   )
 }

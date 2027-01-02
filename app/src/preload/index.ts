@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils } from 'ele
 
 import type { AiEvent, AiSettingsState } from '../shared/ai'
 import type { NotesEvent } from '../shared/notesAsk'
-import { type DailyWords, type SyncState, type DictionaryDownload, IPC, type OllamaPullProgress, type VerdandiApi, type SearchStatus, type MenuCommand, type SidecarStatus, type WorkspaceState } from '../shared/ipc'
+import { type DailyWords, type SyncState, type DictionaryDownload, IPC, type OllamaPullProgress, type VerdandiApi, type SearchStatus, type MenuCommand, type AiServiceStatus, type WorkspaceState } from '../shared/ipc'
 
 const api: VerdandiApi = {
   preferences: {
@@ -14,16 +14,16 @@ const api: VerdandiApi = {
     addWord: (word) => ipcRenderer.invoke(IPC.spellingAddWord, word),
     removeWord: (word) => ipcRenderer.invoke(IPC.spellingRemoveWord, word),
   },
-  sidecar: {
-    getStatus: () => ipcRenderer.invoke(IPC.sidecarStatus),
-    getLogs: () => ipcRenderer.invoke(IPC.sidecarLogs),
-    restart: () => ipcRenderer.invoke(IPC.sidecarRestart),
-    stop: () => ipcRenderer.invoke(IPC.sidecarStop),
+  aiService: {
+    getStatus: () => ipcRenderer.invoke(IPC.aiStatus),
+    getLogs: () => ipcRenderer.invoke(IPC.aiLogs),
+    start: () => ipcRenderer.invoke(IPC.aiStart),
+    stop: () => ipcRenderer.invoke(IPC.aiStop),
     onStatus: (listener) => {
-      const handler = (_event: IpcRendererEvent, status: SidecarStatus): void => listener(status)
-      ipcRenderer.on(IPC.sidecarStatusChanged, handler)
+      const handler = (_event: IpcRendererEvent, status: AiServiceStatus): void => listener(status)
+      ipcRenderer.on(IPC.aiStatusChanged, handler)
       return () => {
-        ipcRenderer.removeListener(IPC.sidecarStatusChanged, handler)
+        ipcRenderer.removeListener(IPC.aiStatusChanged, handler)
       }
     },
   },
@@ -145,6 +145,7 @@ const api: VerdandiApi = {
     openPrompts: () => ipcRenderer.invoke(IPC.aiOpenPrompts),
     run: (request) => ipcRenderer.invoke(IPC.aiRun, request),
     cancel: (runId) => ipcRenderer.invoke(IPC.aiCancel, runId),
+    keep: (use) => ipcRenderer.invoke(IPC.aiKeep, use),
     render: (task, variables) => ipcRenderer.invoke(IPC.aiRender, task, variables),
     onEvent: (listener) => {
       const handler = (_event: IpcRendererEvent, runId: string, event: AiEvent): void => listener(runId, event)

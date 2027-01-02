@@ -52,6 +52,7 @@ describe('chats by document', () => {
         render: async (_task: string, variables: Record<string, string>) => ({ system: '', messages: [{ role: 'user', content: variables.message }] }),
         run: async () => { runs.push(`run-${runs.length}`); return runs.at(-1)! },
         cancel: async () => {},
+        keep: async () => {},
       },
       chats: {
         list: async () => [...saved.values()].map(summarize).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),

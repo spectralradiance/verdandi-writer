@@ -2955,7 +2955,7 @@ button.primary {
   text-overflow: ellipsis;
 }
 
-/* AI server: an icon with its state as a dot in the AI panel, and the Server tab of AI settings */
+/* AI status: an icon with a dot in the AI panel, and the Status page of AI settings */
 
 .ai-server-button {
   position: relative;

@@ -2,7 +2,7 @@ import { type CSSProperties, useCallback, useEffect, useEffectEvent, useLayoutEf
 
 import { layerMaterial, type SectionSummary, splitSections } from '../../shared/document'
 import { folderName } from '../../shared/format'
-import type { MenuCommand, SidecarStatus, WorkspaceState } from '../../shared/ipc'
+import type { MenuCommand, AiServiceStatus, WorkspaceState } from '../../shared/ipc'
 import { layerNamesOf } from '../../shared/layers'
 import { outlineMarkdown } from '../../shared/outline'
 import { dayOf, sameUnit, type UnitChange, unitFieldChange } from '../../shared/units'
@@ -71,7 +71,7 @@ function applyAppearance(preferences: Preferences) {
 }
 
 export function App() {
-  const [status, setStatus] = useState<SidecarStatus | null>(null)
+  const [status, setStatus] = useState<AiServiceStatus | null>(null)
   const [workspace, setWorkspace] = useState<WorkspaceState>({ roots: [] })
   /** Opens a document named at launch; the latest `open`, for the workspace subscriptions. */
   const openNamed = useRef<(path: string) => void>(() => {})
@@ -135,11 +135,11 @@ export function App() {
     let alive = true
     let pushed = false
     // Subscribe first so a status pushed while the initial fetch is in flight is not overwritten.
-    const unsubscribe = window.verdandi.sidecar.onStatus((next) => {
+    const unsubscribe = window.verdandi.aiService.onStatus((next) => {
       pushed = true
       setStatus(next)
     })
-    void window.verdandi.sidecar.getStatus().then((initial) => {
+    void window.verdandi.aiService.getStatus().then((initial) => {
       if (alive && !pushed) setStatus(initial)
     })
     void window.verdandi.preferences.get().then((stored) => {
@@ -705,7 +705,7 @@ export function App() {
     left: phone ? phoneFiles : leftOpen,
     right: shownDrawer !== null,
     onLeft: phone ? () => setPhoneFiles((shown) => !shown) : toggleLeft,
-    // The Words and AI panel needs the desktop's dictionary and AI server.
+    // The Words and AI panel needs the desktop's dictionary and AI.
     onRight: web ? null : () => showDrawer(shownDrawer ? null : lastDrawer.current),
   }
   /** Opening something from the drawer puts the drawer away, on a phone. */
@@ -909,7 +909,7 @@ export function App() {
             <ResizeHandle edge="left" width={rightWidth} min={RIGHT_WIDTH.min} max={RIGHT_WIDTH.max} cssVariable="--right-pane"
               onResize={resizeRight} onReset={() => resizeRight(RIGHT_WIDTH.initial)} />
           )}
-          aiState={status?.state ?? 'starting'}
+          aiState={status?.state ?? 'online'}
         >
           {shownDrawer === 'words' && (
             <LexicalPanel

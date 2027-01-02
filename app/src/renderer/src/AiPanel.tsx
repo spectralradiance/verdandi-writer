@@ -4,13 +4,13 @@ import type { AiEvent, AiProfile, AiSettingsState, AiTask } from '../../shared/a
 import { chatTitle } from '../../shared/chat'
 import { insertDictation } from '../../shared/heard'
 import { samePath } from '../../shared/paths'
-import type { SidecarStatus } from '../../shared/ipc'
+import type { AiServiceStatus } from '../../shared/ipc'
 import { describeMetrics, measureText, type TextMetrics } from '../../shared/readability'
 import type { WordInContext } from './editor/MarkdownEditor'
 import { AiMarkdown } from './AiMarkdown'
 import { ReadAloudMenu } from './ReadAloud'
 import { READ_ROOT, type ReadingSource } from './readingSources'
-import { AiServerButton } from './AiServer'
+import { AiStatusButton } from './AiStatus'
 import type { AiPage } from './AiSettings'
 import type { AgentHost } from './agentTools'
 import { ATTACH_SCOPES, type AttachScope, type ActiveText, chatAttachment } from './chatAttachment'
@@ -138,7 +138,7 @@ function ModelPicker({ value, onChange, profiles, configured, disabled }: {
 
 interface AiPanelProps {
   workspace: AiWorkspace
-  status: SidecarStatus | null
+  status: AiServiceStatus | null
   /** Opens Settings at one of its AI pages. */
   onOpenSettings: (page: AiPage) => void
   /** Reads rendered replies aloud (from the right-click menu). */
@@ -287,7 +287,7 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud, chatRe
     ? `${run.start.provider_label} · ${run.start.model || 'default model'}${run.start.fallback ? ' · fallback' : ''}`
     : ''
 
-  const serverButton = <AiServerButton status={status} onOpen={() => onOpenSettings('ai-server')} />
+  const statusButton = <AiStatusButton status={status} onOpen={() => onOpenSettings('ai-status')} />
 
   return (
     <div className="lexical-panel ai-panel" aria-label="AI">
@@ -298,11 +298,11 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud, chatRe
           </button>
         ))}
         <button type="button" className="icon-button ai-settings-button" onClick={() => onOpenSettings('ai-profiles')}
-          title="AI settings: server, keys, models, routing, prompts" aria-label="AI settings"><Settings size={14} aria-hidden="true" /></button>
+          title="AI settings: status, keys, models, routing, prompts" aria-label="AI settings"><Settings size={14} aria-hidden="true" /></button>
       </div>
 
       {view === 'chat' ? (
-        <AiChat workspace={workspace} profiles={profiles} configured={configured} serverButton={serverButton} onReadAloud={onReadAloud}
+        <AiChat workspace={workspace} profiles={profiles} configured={configured} statusButton={statusButton} onReadAloud={onReadAloud}
           request={chatRequest} onOpened={onChatOpened} />
       ) : (
         <>
@@ -378,7 +378,7 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud, chatRe
         </div>
         <footer className="ai-footer">
           <div className="ai-footer-line">
-            {serverButton}
+            {statusButton}
             <ModelPicker value={profileId} onChange={setProfileId} profiles={profiles} configured={configured} />
           </div>
         </footer>
@@ -389,12 +389,12 @@ export function AiPanel({ workspace, status, onOpenSettings, onReadAloud, chatRe
   )
 }
 
-function AiChat({ workspace, profiles, configured, serverButton, onReadAloud, request, onOpened }: {
+function AiChat({ workspace, profiles, configured, statusButton, onReadAloud, request, onOpened }: {
   workspace: AiWorkspace
   profiles: AiProfile[]
   configured: (providerId: string) => boolean
-  /** The AI server's state, among the message's options. */
-  serverButton: ReactNode
+  /** Whether the AI is on, among the message's options. */
+  statusButton: ReactNode
   onReadAloud?: (source: ReadingSource) => void
   /** Not 0: attach the text and put the cursor in the message box, then call `onOpened`. */
   request: number
@@ -578,7 +578,7 @@ function AiChat({ workspace, profiles, configured, serverButton, onReadAloud, re
               title={voiceMode === 'talk' ? 'Stop talking' : hasModel ? 'Talk: say something, and the reply is spoken. Your voice stays on this computer; the words go to the chat’s model' : 'Choose a model for this chat first'}>
               <AudioLines size={16} aria-hidden="true" />
             </button>
-            {serverButton}
+            {statusButton}
           </div>
           <ModelPicker value={chat.profileId} onChange={(id) => chatStore.setProfile(id)} profiles={profiles} configured={configured} disabled={busy} />
           {busy

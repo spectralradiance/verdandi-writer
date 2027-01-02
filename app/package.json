@@ -34,6 +34,7 @@
     "@huggingface/transformers": "^3.5.1",
     "@lezer/common": "^1.5.7",
     "@lezer/highlight": "^1.2.5",
+    "@norn-apps/ai-core": "file:../../norns-kit/packages/ai-core",
     "@norn-apps/git-sync": "file:../../norns-kit/packages/git-sync",
     "@norn-apps/speech": "^0.3.0",
     "@norn-apps/speech-kokoro": "^0.2.0",

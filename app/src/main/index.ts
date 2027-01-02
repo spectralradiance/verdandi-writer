@@ -5,8 +5,10 @@ import { randomUUID } from 'node:crypto'
 import { dirname, extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import { History } from '@norn-apps/ai-core/node'
+
 import { parseWordQuestion } from '../shared/wordQuestion'
-import { type AiConfig, type AiMessage, type AiRunRequest, type AiSettingsState, DEFAULT_OLLAMA_URL, normalizeAiConfig, SECRET_NAMES, type SecretName } from '../shared/ai'
+import { type AiConfig, type AiMessage, type AiRunRequest, type AiSettingsState, type AiUse, DEFAULT_OLLAMA_URL, normalizeAiConfig, SECRET_NAMES, type SecretName } from '../shared/ai'
 import type { SavedChat } from '../shared/chat'
 import {
   type DictionaryDownload, type DictionaryStatus, type ExportOptions, IPC, LOCAL_FILE_SCHEME, type LexiconEntry, type SpellingState, type TextMenuOptions,
@@ -17,6 +19,9 @@ import type { NotesMode, NotesState } from '../shared/notesAsk'
 import { pathFromLocalFileUrl } from '../shared/paths'
 import { MARGIN_INCHES, normalizePreferences, type SpellingPreferences } from '../shared/preferences'
 import { AiBridge } from './aiBridge'
+import { AiProviders } from './aiProviders'
+import { AiService } from './aiService'
+import { gpuStatus } from './gpu'
 import { ChatHistory } from './chatHistory'
 import { HuggingFaceClient } from './huggingFace'
 import { OllamaClient } from './ollama'
@@ -36,8 +41,6 @@ import { SnapshotStore } from './snapshots'
 import { WritingStats } from './stats'
 import { SecretStore } from './secrets'
 import { SettingsStore } from './settings'
-import { SidecarManager } from './sidecar'
-import { resolveSidecarPaths } from './sidecarUtil'
 import { buildWiktionary } from './wiktionaryBuilder'
 import { answerWordQuestion } from './wordAnswers'
 import { LEGACY_PROFILE_NAME, migrateLegacyProfile } from './profileMigration'
@@ -78,11 +81,17 @@ const secrets = new SecretStore(join(app.getPath('userData'), 'keys.json'), {
   encrypt: (plain) => safeStorage.encryptString(plain),
   decrypt: (encrypted) => safeStorage.decryptString(encrypted),
 })
-const sidecar = new SidecarManager(resolveSidecarPaths(app.getAppPath(), process.env, process.platform), () => ({
-  ...secrets.env(),
-  ...(settings.get().compatBaseUrl ? { VERDANDI_COMPAT_BASE_URL: settings.get().compatBaseUrl } : {}),
-  VERDANDI_OLLAMA_URL: ollamaUrl(),
-}))
+const aiProviders = new AiProviders({
+  keys: () => secrets.env(),
+  env: process.env,
+  compatBaseUrl: () => settings.get().compatBaseUrl,
+  ollamaUrl,
+})
+const aiService = new AiService({ providers: () => aiProviders.statuses(), gpu: gpuStatus, cancelAll: () => ai.cancelAll() })
+// What assistants did in any Norn app, in one folder. A profile of its own, as tests have, keeps its own.
+const aiHistory = new History(process.env.VERDANDI_USER_DATA
+  ? join(app.getPath('userData'), 'AI history')
+  : join(app.getPath('documents'), 'Norns', 'AI history'))
 const huggingFace = new HuggingFaceClient()
 const ollama = new OllamaClient(ollamaUrl, (progress) => mainWindow?.webContents.send(IPC.ollamaPullProgress, progress))
 
@@ -95,7 +104,10 @@ const chats = new ChatHistory(join(app.getPath('userData'), 'chats'))
 const writingStats = new WritingStats(join(app.getPath('userData'), 'stats.json'))
 const styleHistory = new StyleHistory(join(app.getPath('userData'), 'style-history.json'))
 const ai = new AiBridge({
-  connection: () => sidecar.connection(),
+  on: () => aiService.enabled,
+  providers: aiProviders,
+  share: (entry) => aiHistory.add(entry),
+  log: (line) => aiService.log(line),
   prompts,
   config: () => settings.get().ai,
   historyDir: join(app.getPath('userData'), 'ai-history'),
@@ -197,7 +209,6 @@ async function relocated(from: string, to: string): Promise<void> {
   } else if (searchIndex?.status().ready) void syncIndex()
 }
 let mainWindow: BrowserWindow | null = null
-let quitting = false
 let dictionary: Dictionary | null = null
 let dictionaryError: string | null = null
 
@@ -505,7 +516,7 @@ function registerIpc(): void {
     if (word) session.defaultSession.removeWordFromSpellCheckerDictionary(word)
     return personalWords()
   })
-  ipcMain.handle(IPC.sidecarStatus, () => sidecar.getStatus())
+  ipcMain.handle(IPC.aiStatus, () => aiService.getStatus())
   ipcMain.handle(IPC.windowMenuNames, () => Menu.getApplicationMenu()?.items.map((item) => item.label) ?? [])
   ipcMain.handle(IPC.windowMenu, (event, x: unknown, y: unknown, index: unknown) => new Promise<void>((resolve) => {
     const window = BrowserWindow.fromWebContents(event.sender)
@@ -536,9 +547,9 @@ function registerIpc(): void {
     if (typeof color !== 'string' || typeof symbolColor !== 'string' || !CSS_COLOR.test(color) || !CSS_COLOR.test(symbolColor)) return
     window.setTitleBarOverlay({ color, symbolColor, height: Math.round(TITLE_BAR_HEIGHT * event.sender.getZoomFactor()) })
   })
-  ipcMain.handle(IPC.sidecarLogs, () => sidecar.getLogs())
-  ipcMain.handle(IPC.sidecarRestart, () => sidecar.restart())
-  ipcMain.handle(IPC.sidecarStop, () => sidecar.stop())
+  ipcMain.handle(IPC.aiLogs, () => aiService.getLogs())
+  ipcMain.handle(IPC.aiStart, () => aiService.start())
+  ipcMain.handle(IPC.aiStop, () => aiService.stop())
 
   ipcMain.handle(IPC.workspaceGet, async () => {
     await launchReady
@@ -758,14 +769,14 @@ function registerIpc(): void {
   ipcMain.handle(IPC.aiSetKey, async (_event, name: unknown, value: unknown) => {
     if (!SECRET_NAMES.includes(name as SecretName)) throw new TypeError('Unknown key name.')
     secrets.set(name as SecretName, typeof value === 'string' ? value : null)
-    await sidecar.restart()
+    void aiService.refresh()
     return aiSettingsChanged()
   })
   ipcMain.handle(IPC.aiSetCompatBaseUrl, async (_event, url: unknown) => {
     const value = text(url).trim()
     if (value && !/^https?:\/\//i.test(value)) throw new Error('The base URL must start with http:// or https://')
     settings.update({ compatBaseUrl: value })
-    await sidecar.restart()
+    void aiService.refresh()
     return aiSettingsChanged()
   })
   ipcMain.handle(IPC.aiOpenPrompts, async () => {
@@ -781,6 +792,12 @@ function registerIpc(): void {
     return ai.start(request)
   })
   ipcMain.handle(IPC.aiCancel, (_event, runId: unknown) => ai.cancel(text(runId)))
+  ipcMain.handle(IPC.aiKeep, (_event, use: Partial<AiUse> | null) => {
+    if (!use || typeof use.did !== 'string' || typeof use.summary !== 'string' || !Array.isArray(use.runs) || !use.runs.every((id) => typeof id === 'string')) {
+      throw new TypeError('Expected what the AI did.')
+    }
+    return ai.keep({ did: use.did.slice(0, 60), summary: use.summary.slice(0, 300), runs: use.runs, error: typeof use.error === 'string' ? use.error : undefined })
+  })
   ipcMain.handle(IPC.aiRender, async (_event, task: unknown, variables: unknown) => {
     if (typeof task !== 'string' || !(task in DEFAULT_PROMPTS) || typeof variables !== 'object' || variables === null) {
       throw new TypeError('Expected a task and its variables.')
@@ -812,7 +829,7 @@ function registerIpc(): void {
     const value = text(url).trim().replace(/\/+$/, '')
     if (value && !/^https?:\/\//i.test(value)) throw new Error('The Ollama address must start with http:// or https://')
     settings.update({ ollamaUrl: value === DEFAULT_OLLAMA_URL ? '' : value })
-    await sidecar.restart()
+    void aiService.refresh()
     return aiSettingsChanged()
   })
 
@@ -931,8 +948,8 @@ function text(value: unknown): string {
   return value
 }
 
-sidecar.on('status', (status) => {
-  mainWindow?.webContents.send(IPC.sidecarStatusChanged, status)
+aiService.on('status', (status) => {
+  mainWindow?.webContents.send(IPC.aiStatusChanged, status)
 })
 
 /**
@@ -974,18 +991,15 @@ app.on('window-all-closed', () => {
 })
 
 // will-quit fires only after every window has closed, i.e. after the renderer has
-// flushed unsaved edits, so the sidecar is not stopped if a window refuses to close.
-app.on('will-quit', (event) => {
-  if (quitting) return
-  event.preventDefault()
-  quitting = true
+// flushed unsaved edits, so nothing is stopped if a window refuses to close.
+app.on('will-quit', () => {
   desktopSync.stop()
   watcher.close()
   dictionary?.close()
   searchIndex?.close()
   notesModel.cancel()
   notesIndex?.close()
-  void sidecar.stop().finally(() => app.quit())
+  aiService.stop()
 })
 
 void app.whenReady().then(() => {
@@ -1005,7 +1019,7 @@ void app.whenReady().then(() => {
   void prompts.ensureDefaults()
   createWindow()
   watcher.setRoots(settings.get().workspaceRoots)
-  void sidecar.start()
+  void aiService.start()
   void desktopSync.start()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

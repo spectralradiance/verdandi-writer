@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
-import type { SidecarState } from '../../shared/ipc'
-import { SERVER_STATE_LABEL } from './AiServer'
+import type { AiServiceState } from '../../shared/ipc'
+import { AI_STATE_LABEL } from './AiStatus'
 import { AskIcon, BookIcon, LexiconIcon, SparkleIcon } from './icons'
 
 /** The panels on the right: the dictionary, your saved words, AI, and questions to your notes. */
@@ -19,8 +19,8 @@ interface SidePanelProps {
   onSelect: (drawer: Drawer) => void
   /** The drag handle on the panel's left edge. */
   resizer: ReactNode
-  /** Shown as a dot on the AI tab when the server is not online. */
-  aiState: SidecarState
+  /** Shown as a dot on the AI tab when the AI is off. */
+  aiState: AiServiceState
   children: ReactNode
 }
 
@@ -29,7 +29,7 @@ export function SidePanel({ open, onSelect, resizer, aiState, children }: SidePa
   const badge = (id: Drawer) => (id === 'ai' && aiState !== 'online'
     ? <span className={`dot dot-${aiState} side-tab-badge`} aria-hidden="true" />
     : null)
-  const hint = (id: Drawer) => (id === 'ai' && aiState !== 'online' ? ` — ${SERVER_STATE_LABEL[aiState]}` : '')
+  const hint = (id: Drawer) => (id === 'ai' && aiState !== 'online' ? ` — ${AI_STATE_LABEL[aiState]}` : '')
   if (!open) {
     return (
       <nav className="side-rail" aria-label="Side panels">

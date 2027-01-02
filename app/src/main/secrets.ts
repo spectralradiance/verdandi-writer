@@ -11,8 +11,8 @@ export interface Cipher {
 
 /**
  * API keys, encrypted with the OS (Electron safeStorage uses DPAPI on Windows)
- * in <userData>/keys.json. Values leave this class only as environment
- * variables for the sidecar; the renderer only ever learns whether a key is set.
+ * in <userData>/keys.json. Values stay in the main process,
+ * which sends each only to its own provider; the renderer only ever learns whether a key is set.
  */
 export class SecretStore {
   private readonly path: string
@@ -25,7 +25,7 @@ export class SecretStore {
     this.stored = this.load()
   }
 
-  /** Whether each key is stored, and whether it can be decrypted (only readable keys reach the sidecar). */
+  /** Whether each key is stored, and whether it can be decrypted (only readable keys can be used). */
   status(): { name: SecretName; set: boolean; unreadable: boolean }[] {
     return SECRET_NAMES.map((name) => {
       const stored = Boolean(this.stored[name])
@@ -46,7 +46,7 @@ export class SecretStore {
     this.save()
   }
 
-  /** Decrypted keys as environment variables. Unreadable entries are skipped. */
+  /** Decrypted keys by name. Unreadable entries are skipped. */
   env(): Record<string, string> {
     const env: Record<string, string> = {}
     for (const name of SECRET_NAMES) {

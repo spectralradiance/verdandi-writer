@@ -1,6 +1,6 @@
 // Contracts shared by the main process, preload script and renderer.
 
-/** Mirrors sidecar/verdandi_ai/schemas.py. */
+/** A graphics card, as nvidia-smi reports it (app/src/main/gpu.ts). */
 export interface GpuDevice {
   index: number
   name: string
@@ -24,14 +24,8 @@ export interface ProviderStatus {
   detail: string | null
 }
 
-export interface SidecarHealth {
-  status: 'ok'
-  version: string
-  python: string
-  python_prefix: string
-  in_virtualenv: boolean
-  pid: number
-  uptime_s: number
+/** What the AI can use now: the graphics card and the providers. */
+export interface AiHealth {
   gpu: GpuStatus
   providers: ProviderStatus[]
 }
@@ -74,13 +68,14 @@ export interface OllamaPullProgress {
   error?: string
 }
 
-export type SidecarState = 'stopped' | 'starting' | 'online' | 'error'
+/** On from launch, until turned off in Settings. */
+export type AiServiceState = 'online' | 'stopped'
 
-export interface SidecarStatus {
-  state: SidecarState
-  health: SidecarHealth | null
+export interface AiServiceStatus {
+  state: AiServiceState
+  /** Null until first looked at, and while off. */
+  health: AiHealth | null
   error: string | null
-  restarts: number
 }
 
 /** What the menu bar asks the window to do (the same things its shortcuts do). */
@@ -272,7 +267,7 @@ import type { HfModel, HfVariant } from './localModels'
 import type { FieldChange, Layer, LayerChange } from './layers'
 import type { StyleMetrics, StylePoint } from './analysis'
 import type { SavedView } from './views'
-import type { AiConfig, AiEvent, AiMessage, AiRunRequest, AiSettingsState, SecretName } from './ai'
+import type { AiConfig, AiEvent, AiMessage, AiRunRequest, AiSettingsState, AiUse, SecretName } from './ai'
 import type { Preferences } from './preferences'
 import type { DriveKind } from './drives'
 import type { SyncSnapshot } from './sync'
@@ -392,12 +387,12 @@ export interface VerdandiApi {
     /** Takes a word out of the personal dictionary and returns the dictionary. */
     removeWord(word: string): Promise<string[]>
   }
-  sidecar: {
-    getStatus(): Promise<SidecarStatus>
+  aiService: {
+    getStatus(): Promise<AiServiceStatus>
     getLogs(): Promise<string[]>
-    restart(): Promise<void>
+    start(): Promise<void>
     stop(): Promise<void>
-    onStatus(listener: (status: SidecarStatus) => void): () => void
+    onStatus(listener: (status: AiServiceStatus) => void): () => void
   }
   workspace: {
     get(): Promise<WorkspaceState>
@@ -520,13 +515,15 @@ export interface VerdandiApi {
     /** Changes only the mode, leaving profiles and routing as stored. */
     /** Called whenever the AI settings are saved, from any view. */
     onSettings(listener: (state: AiSettingsState) => void): () => void
-    /** Stores (or with null, clears) an API key; the AI server restarts to pick it up. */
+    /** Stores (or with null, clears) an API key, used from the next run on. */
     setKey(name: SecretName, value: string | null): Promise<AiSettingsState>
     setCompatBaseUrl(url: string): Promise<AiSettingsState>
     openPrompts(): Promise<void>
     /** Starts a run and returns its id; events arrive through onEvent. */
     run(request: AiRunRequest): Promise<string>
     cancel(runId: string): Promise<void>
+    /** Puts what the chat did in the history all the Norn apps share. */
+    keep(use: AiUse): Promise<void>
     /** Fills a task's prompt template, so a conversation can resend exactly what was sent. */
     render(task: AiRunRequest['task'], variables: Record<string, string>): Promise<{ system: string; messages: AiMessage[] }>
     onEvent(listener: (runId: string, event: AiEvent) => void): () => void
@@ -551,7 +548,7 @@ export interface VerdandiApi {
     remove(name: string): Promise<void>
     /** Frees the model's memory now; Ollama loads it again on next use. */
     unload(name: string): Promise<void>
-    /** Where Ollama listens; the AI server restarts to pick it up. */
+    /** Where Ollama listens, used from the next run on. */
     setUrl(url: string): Promise<AiSettingsState>
     onPull(listener: (progress: OllamaPullProgress) => void): () => void
     /** GGUF models on Hugging Face matching the words, most downloaded first. */
@@ -647,11 +644,11 @@ export const IPC = {
   spellingState: 'spelling:state',
   spellingAddWord: 'spelling:add-word',
   spellingRemoveWord: 'spelling:remove-word',
-  sidecarStatus: 'sidecar:status',
-  sidecarLogs: 'sidecar:logs',
-  sidecarRestart: 'sidecar:restart',
-  sidecarStop: 'sidecar:stop',
-  sidecarStatusChanged: 'sidecar:status-changed',
+  aiStatus: 'ai:status',
+  aiLogs: 'ai:logs',
+  aiStart: 'ai:start',
+  aiStop: 'ai:stop',
+  aiStatusChanged: 'ai:status-changed',
   workspaceGet: 'workspace:get',
   workspaceAddRoot: 'workspace:add-root',
   workspaceRemoveRoot: 'workspace:remove-root',
@@ -710,6 +707,7 @@ export const IPC = {
   aiOpenPrompts: 'ai:open-prompts',
   aiRun: 'ai:run',
   aiCancel: 'ai:cancel',
+  aiKeep: 'ai:keep',
   aiRender: 'ai:render',
   aiEvent: 'ai:event',
   chatsList: 'chats:list',
