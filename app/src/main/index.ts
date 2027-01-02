@@ -21,6 +21,7 @@ import { MARGIN_INCHES, normalizePreferences, type SpellingPreferences } from '.
 import { AiBridge } from './aiBridge'
 import { AiProviders } from './aiProviders'
 import { AiService } from './aiService'
+import { APP_ORIGIN, appPage } from './appPage'
 import { gpuStatus } from './gpu'
 import { ChatHistory } from './chatHistory'
 import { HuggingFaceClient } from './huggingFace'
@@ -320,6 +321,15 @@ protocol.registerSchemesAsPrivileged([
   { scheme: LOCAL_FILE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ])
 
+/** The server the page comes from while the app is being worked on. */
+const devServerUrl = (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) || undefined
+
+function registerAppPage(): void {
+  if (devServerUrl) return
+  protocol.handle('http', async (request) =>
+    (await appPage(join(__dirname, '../renderer'), request.url)) ?? net.fetch(request, { bypassCustomProtocolHandlers: true }))
+}
+
 function registerLocalFileProtocol(): void {
   protocol.handle(LOCAL_FILE_SCHEME, async (request) => {
     const requested = pathFromLocalFileUrl(request.url)
@@ -483,12 +493,7 @@ function createWindow(): void {
   })
   window.on('focus', () => desktopSync.focused())
 
-  const devServerUrl = process.env.ELECTRON_RENDERER_URL
-  if (!app.isPackaged && devServerUrl) {
-    void window.loadURL(devServerUrl)
-  } else {
-    void window.loadFile(join(__dirname, '../renderer/index.html'))
-  }
+  void window.loadURL(devServerUrl ?? `${APP_ORIGIN}/`)
   mainWindow = window
 }
 
@@ -1006,6 +1011,7 @@ void app.whenReady().then(() => {
   nativeTheme.themeSource = settings.get().preferences.appearance.theme
   applySpelling(settings.get().preferences.spelling)
   registerLocalFileProtocol()
+  registerAppPage()
   registerIpc()
   Menu.setApplicationMenu(buildAppMenu({
     openFile: () => void chooseAndOpen('file'),
